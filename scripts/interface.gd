@@ -12,6 +12,8 @@ const CREAM := Color("f6e9d0")
 const MINT := Color("79dfcc")
 const ORANGE := Color("f4a16c")
 const MUTED := Color("9dafb5")
+const TOOL_ICONS := {"shield": preload("res://assets/shield.svg"), "magnet": preload("res://assets/magnet.svg"), "boost": preload("res://assets/boost.svg")}
+const TOOL_NAMES := {"shield": "درع", "magnet": "مغناطيس", "boost": "اندفاع"}
 var game: Node
 var menu: Control
 var hud: Control
@@ -24,6 +26,9 @@ var coins_label: Label
 var speed_label: Label
 var stage_label: Label
 var power_label: Label
+var inventory: Control
+var inventory_title: Label
+var tool_buttons := {}
 var mission_label: Label
 var progress: ProgressBar
 var best_label: Label
@@ -241,6 +246,66 @@ func _build_hud() -> void:
 	progress.add_theme_stylebox_override("fill", _style(MINT, 4))
 	_place(progress, 18, 57, 238, 5)
 	mission_panel.add_child(progress)
+	inventory = Control.new()
+	inventory.mouse_filter = MOUSE_FILTER_IGNORE
+	hud.add_child(inventory)
+	inventory_title = _label(inventory, "", 17, CREAM)
+	inventory_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	inventory_title.add_theme_stylebox_override("normal", _style(Color(0.05, 0.12, 0.16, 0.9), 10))
+	for kind in TOOL_ICONS:
+		var button := _button(inventory, "", Rect2(0, 36, 106, 106), Callable(game, "use_inventory_tool").bind(kind))
+		button.name = "Use_" + kind
+		button.tooltip_text = "استخدم " + TOOL_NAMES[kind]
+		var icon := TextureRect.new()
+		icon.name = "Icon"
+		icon.texture = TOOL_ICONS[kind]
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.mouse_filter = MOUSE_FILTER_IGNORE
+		button.add_child(icon)
+		_place(icon, 22, 7, 62, 62)
+		var count := _label(button, "", 19, INK)
+		count.name = "Count"
+		count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var badge_style := _style(ORANGE, 12)
+		badge_style.content_margin_left = 0
+		badge_style.content_margin_right = 0
+		badge_style.content_margin_top = 0
+		badge_style.content_margin_bottom = 0
+		count.add_theme_stylebox_override("normal", badge_style)
+		_place(count, 72, -7, 34, 33)
+		var title := _label(button, TOOL_NAMES[kind], 17, CREAM)
+		title.name = "Title"
+		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_place(title, 2, 71, 102, 29)
+		tool_buttons[kind] = button
+	_refresh_inventory()
+
+func _refresh_inventory() -> void:
+	var kinds: Array[String] = []
+	for kind in tool_buttons:
+		var button: Button = tool_buttons[kind]
+		var count: int = game.shop.stock[kind]
+		button.visible = count > 0
+		button.disabled = game.mode != game.Mode.RUNNING or game.powers[kind] > 0
+		button.get_node("Count").text = ar(count)
+		button.get_node("Title").text = "يعمل الآن" if game.powers[kind] > 0 else TOOL_NAMES[kind]
+		if count > 0: kinds.append(kind)
+	inventory.visible = not kinds.is_empty()
+	inventory_title.text = ar("حقيبتك: %s من %s · اضغط الأداة لاستخدامها" % [game.shop.stock_total(), game.shop.capacity()])
+	_place(inventory, 0, size.y - 383, size.x, 150)
+	var title_width := minf(540, size.x - 30)
+	_place(inventory_title, (size.x - title_width) / 2, 0, title_width, 32)
+	var start_x := (size.x - kinds.size() * 106 - maxi(0, kinds.size() - 1) * 16) / 2.0
+	for i in kinds.size():
+		_place(tool_buttons[kinds[i]], start_x + i * 122, 36, 106, 106)
+
+func is_hud_button_at(point: Vector2) -> bool:
+	if hud.get_node("Pause").get_global_rect().has_point(point): return true
+	for button in tool_buttons.values():
+		if button.is_visible_in_tree() and button.get_global_rect().has_point(point): return true
+	return false
+
 func _build_overlay() -> void:
 	overlay = Control.new()
 	overlay.z_index = 10
@@ -406,7 +471,7 @@ func show_shop(return_to: String = "results", tab: String = "upgrades") -> void:
 		if tab == "upgrades":
 			state = "المستوى %s من ٣" % game.shop.levels[item.id]
 		else:
-			state = "في الحقيبة: %s من ٥" % game.shop.stock[game.shop.STOCK_KEYS[item.id]]
+			state = "معك %s · مخزون الحقيبة %s من %s" % [game.shop.stock[game.shop.STOCK_KEYS[item.id]], game.shop.stock_total(), game.shop.capacity()]
 		var level := _label(card, ar(state), 16, MUTED)
 		_place(level, 18, 99, 385, 32)
 		var price: int = game.shop.price(item.id)
@@ -414,7 +479,24 @@ func show_shop(return_to: String = "results", tab: String = "upgrades") -> void:
 		var buy := _button(card, text, Rect2(421, 36, 155, 65), Callable(game, "buy_shop_item").bind(item.id), price >= 0 and game.bank >= price)
 		buy.add_theme_font_size_override("font_size", 22)
 		buy.disabled = price < 0 or game.bank < price
-	var message := shop_feedback if not shop_feedback.is_empty() else ("الأدوات تتفعّل تلقائيًا عند بداية الجولة" if tab == "tools" else "التطوير يبقى مع النعامة في كل الجولات")
+	if tab == "tools":
+		var bag := Panel.new()
+		bag.mouse_filter = MOUSE_FILTER_IGNORE
+		bag.add_theme_stylebox_override("panel", _style(Color("31434a"), 13, ORANGE))
+		modal.add_child(bag)
+		_place(bag, 32, 734, 596, 137)
+		_place(_label(bag, "حقيبة النعامة", 25, ORANGE), 18, 5, 385, 48)
+		var capacity: int = game.shop.capacity()
+		var bag_level: int = game.shop.levels.bag
+		var next_capacity: int = game.shop.BAG_CAPACITIES[mini(3, bag_level + 1)]
+		var description := "تتّسع لخمس أدوات · اكتمل التطوير" if bag_level == 3 else "وسّع التخزين من %s إلى %s أدوات" % [capacity, next_capacity]
+		_place(_label(bag, description, 18, CREAM), 18, 52, 390, 41)
+		_place(_label(bag, "المستوى %s من ٣ · المخزون %s من %s" % [bag_level, game.shop.stock_total(), capacity], 16, MUTED), 18, 99, 385, 32)
+		var cost: int = game.shop.price("bag")
+		var buy := _button(bag, ar("%s عملة" % cost) if cost >= 0 else "مكتملة", Rect2(421, 36, 155, 65), Callable(game, "buy_shop_item").bind("bag"), cost >= 0 and game.bank >= cost)
+		buy.add_theme_font_size_override("font_size", 22)
+		buy.disabled = cost < 0 or game.bank < cost
+	var message := shop_feedback if not shop_feedback.is_empty() else ("اشترِ أداة ثم اضغط أيقونتها أثناء الركض" if tab == "tools" else "التطوير يبقى مع النعامة في كل الجولات")
 	var feedback := _label(modal, message, 20, MINT)
 	feedback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -430,6 +512,7 @@ func refresh_audio() -> void:
 	sound_button.text = "الصوت: صامت" if game.audio.muted else "الصوت: يعمل"
 
 func update_hud(distance: float, coins: int, speed: float, stage: int, powers: Dictionary, mission: int, fraction: float) -> void:
+	_refresh_inventory()
 	distance_label.text = ar(int(distance))
 	coins_label.text = ar("●  %s" % coins)
 	speed_label.text = ar(int(speed * 3.6))
@@ -481,6 +564,7 @@ func _layout() -> void:
 	_place(sound_button, size.x - 280, 35, 170, 44)
 	_place(menu.get_node("Fullscreen"), size.x - 98, 35, 48, 44)
 	if hud:
+		_refresh_inventory()
 		hud.size = size
 		hud.get_node("TopShade").size.x = size.x
 		_place(stage_label, size.x / 2 - 190, 33, 380, 52)

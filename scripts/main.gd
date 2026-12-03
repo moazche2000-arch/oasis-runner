@@ -28,7 +28,6 @@ var bank := 0
 var shop := Shop.new()
 var collected_tokens := 0
 var run_banked := true
-var run_tools_granted := false
 var mission := 0
 var powers := {"shield": 0.0, "magnet": 0.0, "boost": 0.0}
 var next_row_z := -60.0
@@ -116,7 +115,6 @@ func start_run() -> void:
 	coins = 0
 	collected_tokens = 0
 	run_banked = false
-	run_tools_granted = false
 	avoided = 0
 	stage = 1
 	speed = 17.0
@@ -194,7 +192,7 @@ func _physics_process(delta: float) -> void:
 				audio.play("count")
 			if countdown <= 0:
 				mode = Mode.RUNNING
-				_grant_run_tools()
+				_update_hud()
 				ui.countdown_label.text = ""
 				ui.toast("المس الشاشة واسحب إصبعك لتغيير المسار", 4.0)
 		Mode.RUNNING:
@@ -326,19 +324,14 @@ func _apply_upgrades() -> void:
 	runner.jump_impulse = shop.jump_impulse()
 	runner.slide_duration = shop.slide_duration()
 
-func _grant_run_tools() -> void:
-	if run_tools_granted: return
-	run_tools_granted = true
-	var tools := shop.take_run_tools()
-	var active := false
-	for key in tools:
-		if tools[key]:
-			powers[key] = shop.power_duration(key)
-			active = true
-	if active:
-		ui.toast("أدوات الحظيرة جاهزة! النعامة منطلقة", 3)
-		audio.play("power")
-		save_data()
+func use_inventory_tool(kind: String) -> void:
+	if mode != Mode.RUNNING or powers.get(kind, 0.0) > 0: return
+	if not shop.consume_tool(kind): return
+	powers[kind] = shop.power_duration(kind)
+	save_data()
+	_update_hud()
+	ui.toast({"shield": "خوذة البيضة تحميك الآن", "magnet": "وجبة العملات جاهزة", "boost": "تمسّك! الفلفل اشتغل"}[kind], 2)
+	audio.play("power")
 
 func buy_shop_item(id: String) -> void:
 	if mode not in [Mode.MENU, Mode.RESULTS]: return
@@ -385,11 +378,11 @@ func action(which: String) -> void:
 
 func _input(event: InputEvent) -> void:
 	# Gestures are read over the whole play surface, including score panels.
-	# The pause button keeps its normal tap behavior.
+	# Buttons own their touches, so using an item cannot also steer the ostrich.
 	if mode != Mode.RUNNING: return
 	if event is InputEventScreenTouch:
 		if event.pressed and active_touch == -1:
-			if ui.hud.get_node("Pause").get_global_rect().has_point(event.position): return
+			if ui.is_hud_button_at(event.position): return
 			touch_origin = event.position
 			touch_down = true
 			active_touch = event.index
@@ -496,7 +489,7 @@ func _load_data() -> void:
 func save_data() -> void:
 	var f := FileAccess.open(save_path, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"version": 2, "best": best_distance, "bank": bank, "shop": shop.data(),
+		f.store_string(JSON.stringify({"version": 3, "best": best_distance, "bank": bank, "shop": shop.data(),
 			"muted": audio.muted, "music": audio.music_enabled, "effects": audio.effects_enabled}))
 
 func _smoke_test() -> void:
@@ -653,14 +646,19 @@ func _smoke_test() -> void:
 	assert(bank == credited, "A run was credited twice")
 	_physics_process(1.0)
 	assert(mode == Mode.RESULTS)
-	bank = 300
+	bank = 20000
 	ui.show_shop("results")
 	buy_shop_item("jump")
-	assert(bank == 255 and shop.levels.jump == 1 and is_equal_approx(runner.jump_impulse, 11.35))
+	assert(bank == 19550 and shop.levels.jump == 1 and is_equal_approx(runner.jump_impulse, 11.35))
 	buy_shop_item("shield")
+	var full_bag_balance := bank
 	buy_shop_item("magnet_pack")
+	assert(bank == full_bag_balance and shop.stock_total() == 1, "Buying a second tool bypassed the starter bag")
+	buy_shop_item("bag")
+	buy_shop_item("magnet_pack")
+	buy_shop_item("bag")
 	buy_shop_item("boost")
-	assert(bank == 180 and shop.stock.shield == 1)
+	assert(bank == 15300 and shop.stock_total() == 3 and shop.capacity() == 3)
 	var recovered := Shop.new()
 	var saved = JSON.parse_string(FileAccess.get_file_as_string(save_path))
 	recovered.load_data(saved.shop)
@@ -668,15 +666,39 @@ func _smoke_test() -> void:
 	ui.close_shop()
 	assert(ui.last_overlay == "results")
 	start_run()
+	use_inventory_tool("shield")
+	assert(shop.stock.shield == 1 and powers.shield == 0, "Countdown used a stored tool")
 	go_home()
 	assert(shop.stock.shield == 1, "Cancelled countdown consumed a tool")
 	start_run()
 	countdown = 0
 	_physics_process(0.016)
-	assert(mode == Mode.RUNNING and shop.stock.shield == 0)
-	assert(powers.shield > 0 and powers.magnet > 0 and powers.boost > 0)
-	_grant_run_tools()
-	assert(shop.stock.shield == 0, "Tools were consumed twice")
+	assert(mode == Mode.RUNNING and shop.stock_total() == 3)
+	assert(powers.shield == 0 and powers.magnet == 0 and powers.boost == 0, "Stored tools activated automatically")
+	pause_run()
+	use_inventory_tool("shield")
+	assert(shop.stock.shield == 1, "Paused game consumed a tool")
+	resume_run()
+	var touch := InputEventScreenTouch.new()
+	touch.pressed = true
+	touch.position = ui.tool_buttons.shield.get_global_rect().get_center()
+	_input(touch)
+	assert(active_touch == -1 and not touch_down, "Inventory button started a lane swipe")
+	ui.tool_buttons.shield.pressed.emit()
+	assert(shop.stock.shield == 0 and powers.shield > 0 and powers.magnet == 0 and powers.boost == 0)
+	assert(not ui.tool_buttons.shield.visible and ui.tool_buttons.magnet.visible)
+	assert(shop.purchase("shield", 100000).ok)
+	use_inventory_tool("shield")
+	assert(shop.stock.shield == 1, "Repeated activation wasted another tool while its effect was active")
+	use_inventory_tool("magnet")
+	assert(shop.stock.magnet == 0 and powers.magnet > 0 and shop.stock.boost == 1)
+	var saved_inventory = JSON.parse_string(FileAccess.get_file_as_string(save_path))
+	assert(saved_inventory.shop.stock.magnet == 0 and saved_inventory.shop.stock.boost == 1, "Manual use was not saved immediately")
+	_clear_entities()
+	_end_run()
+	assert(shop.stock.boost == 1 and shop.stock.shield == 1, "Crash consumed unused stock")
+	start_run()
+	assert(shop.stock.boost == 1 and shop.stock.shield == 1, "Next run consumed unused stock")
 	assert(ui.ar(1234567890) == "١٢٣٤٥٦٧٨٩٠")
 	var foreign := RegEx.new()
 	foreign.compile("[A-Za-z←→↑↓↻]")
@@ -697,7 +719,7 @@ func _smoke_test() -> void:
 	audio.muted = save_muted
 	save_data()
 	mode = Mode.MENU
-	print("OASIS RUNNER: PASS — %s fair rows, ostrich, swipe, jump/slide, powers, crash, shop purchases, wallet banking, upgrades, tool activation, Arabic UI and save." % verified)
+	print("OASIS RUNNER: PASS — %s fair rows, ostrich, swipe, powers, bag capacity, manual icon use, pause/touch guards, immediate save, unused stock retained, Arabic UI." % verified)
 	audio.shutdown()
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -710,6 +732,8 @@ func _capture() -> void:
 		ui.show_help()
 		await get_tree().create_timer(0.3).timeout
 		get_viewport().get_texture().get_image().save_png("res://build/portrait-help.png")
+		shop.levels.bag = 2
+		shop.stock = {"shield": 1, "magnet": 1, "boost": 1}
 		start_run()
 		countdown = 0
 		runner.lane = 2
@@ -739,13 +763,18 @@ func _capture() -> void:
 		runner.reset()
 		world.set_camera(0, 0, 0)
 		ui.show()
-		bank = 500
+		bank = 20000
 		ui.show_shop("results")
 		await get_tree().create_timer(0.2).timeout
 		get_viewport().get_texture().get_image().save_png("res://build/shop-upgrades.png")
 		ui.show_shop("results", "tools")
 		await get_tree().create_timer(0.2).timeout
 		get_viewport().get_texture().get_image().save_png("res://build/shop-tools.png")
+		shop.stock = {"shield": 0, "magnet": 0, "boost": 0}
+		shop.levels.bag = 0
+		ui.show_shop("results", "tools")
+		await get_tree().create_timer(0.2).timeout
+		get_viewport().get_texture().get_image().save_png("res://build/shop-starter-bag.png")
 		ui.show_results(1200, 42, 15, true)
 		await get_tree().create_timer(0.2).timeout
 		get_viewport().get_texture().get_image().save_png("res://build/ostrich-results.png")

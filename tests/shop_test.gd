@@ -4,7 +4,10 @@ const Shop = preload("res://scripts/shop.gd")
 
 func _initialize() -> void:
 	var shop := Shop.new()
-	var wallet := 10000
+	var wallet := 100000
+	assert(shop.capacity() == 1 and shop.stock_total() == 0)
+	assert(shop.price("jump") == 450 and shop.price("slide") == 400 and shop.price("magnet") == 550 and shop.price("fortune") == 800, "Upgrades must cost ten times the original prices")
+	assert(shop.price("shield") == 250 and shop.price("magnet_pack") == 200 and shop.price("boost") == 300)
 	var before := shop.data()
 	assert(not shop.purchase("jump", 0).ok)
 	assert(shop.data() == before, "An unaffordable purchase changed the inventory")
@@ -23,25 +26,42 @@ func _initialize() -> void:
 	assert(shop.slide_duration() > 0.88)
 	assert(shop.power_duration("magnet") == 20)
 	assert(shop.coin_value(3) == 2 and shop.coin_value(1) == 1)
-	for item in Shop.TOOLS:
-		for quantity in 5:
-			var result := shop.purchase(item.id, wallet)
-			assert(result.ok and result.balance == wallet - item.price)
-			wallet = result.balance
-		assert(not shop.purchase(item.id, wallet).ok)
+	var result := shop.purchase("shield", wallet)
+	assert(result.ok)
+	wallet = result.balance
+	before = shop.data()
+	assert(not shop.purchase("magnet_pack", wallet).ok and not shop.purchase("shield", wallet).ok)
+	assert(shop.data() == before, "Full bag purchase changed inventory")
+	for level in 3:
+		result = shop.purchase("bag", wallet)
+		assert(result.ok)
+		wallet = result.balance
+		assert(shop.capacity() == [2, 3, 5][level])
+		result = shop.purchase("magnet_pack", wallet)
+		assert(result.ok)
+		wallet = result.balance
+	assert(shop.purchase("boost", wallet).ok)
+	assert(shop.stock_total() == 5)
+	assert(shop.price("bag") == -1 and not shop.purchase("bag", wallet).ok)
+	assert(not shop.purchase("boost", wallet).ok, "Different tool types bypassed the total bag limit")
 	var restored := Shop.new()
 	restored.load_data(JSON.parse_string(JSON.stringify(shop.data())))
 	assert(restored.data() == shop.data(), "Purchased levels or tools were not restored")
-	for run in 5:
-		var granted := restored.take_run_tools()
-		assert(granted.shield and granted.magnet and granted.boost)
-		assert(restored.stock.shield == 4 - run)
-	assert(restored.take_run_tools() == {"shield": false, "magnet": false, "boost": false})
+	assert(not restored.consume_tool("unknown"))
+	assert(restored.consume_tool("magnet") and restored.stock.magnet == 2)
+	assert(restored.stock.shield == 1 and restored.stock.boost == 1, "Using one tool consumed other types")
+	assert(restored.consume_tool("shield") and not restored.consume_tool("shield"))
+	assert(restored.stock_total() == 3)
 	restored.load_data({"levels": {"jump": -4, "slide": 88, "magnet": "invalid"}, "stock": {"boost": 99, "shield": -1}})
 	assert(restored.levels.jump == 0 and restored.levels.slide == 3 and restored.levels.magnet == 0)
 	assert(restored.stock.boost == 5 and restored.stock.shield == 0)
+	var legacy := Shop.new()
+	legacy.load_data({"levels": {"jump": 2}, "stock": {"shield": 5, "magnet": 4, "boost": 3}})
+	assert(legacy.capacity() == 1 and legacy.stock_total() == 12, "Existing paid stock was lost during migration")
+	assert(not legacy.purchase("shield", 100000).ok, "Overflow migration allowed new purchases")
+	assert(legacy.levels.jump == 2)
 	var migrated := Shop.new()
 	migrated.load_data({})
-	assert(migrated.price("jump") == 45 and migrated.stock.shield == 0)
-	print("SHOP TEST PASS: prices, insufficient funds, caps, permanent effects, tool consumption, save round-trip and migration.")
+	assert(migrated.price("jump") == 450 and migrated.stock.shield == 0)
+	print("SHOP TEST PASS: tenfold prices, shared bag capacity, bag upgrades, manual consumption, save and legacy paid-stock migration.")
 	quit()

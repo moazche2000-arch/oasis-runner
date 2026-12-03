@@ -2,33 +2,39 @@ extends RefCounted
 ## Purchases use only the wallet earned in play. Permanent levels and stock persist.
 
 const UPGRADES := [
-	{"id": "jump", "name": "سيقان زنبركية", "description": "قفزة أعلى للنعامة في كل جولة", "prices": [45, 100, 190], "color": "f1c27a"},
-	{"id": "slide", "name": "صحن الزحلقة", "description": "انزلاقة أغرب وأطول تحت العقبات", "prices": [40, 90, 170], "color": "a6dfd0"},
-	{"id": "magnet", "name": "ريش مغناطيسي", "description": "ثلاث ثوانٍ إضافية للمغناطيس بكل مستوى", "prices": [55, 115, 210], "color": "eeb6d0"},
-	{"id": "fortune", "name": "نعامة محظوظة", "description": "عملات إضافية أثناء جمع العملات", "prices": [80, 160, 280], "color": "e9cf84"},
+	{"id": "jump", "name": "سيقان زنبركية", "description": "قفزة أعلى للنعامة في كل جولة", "prices": [450, 1000, 1900], "color": "f1c27a"},
+	{"id": "slide", "name": "صحن الزحلقة", "description": "انزلاقة أغرب وأطول تحت العقبات", "prices": [400, 900, 1700], "color": "a6dfd0"},
+	{"id": "magnet", "name": "ريش مغناطيسي", "description": "ثلاث ثوانٍ إضافية للمغناطيس بكل مستوى", "prices": [550, 1150, 2100], "color": "eeb6d0"},
+	{"id": "fortune", "name": "نعامة محظوظة", "description": "عملات إضافية أثناء جمع العملات", "prices": [800, 1600, 2800], "color": "e9cf84"},
 ]
 const TOOLS := [
-	{"id": "shield", "name": "خوذة البيضة", "description": "ابدأ الجولة بدرع يمتص صدمة واحدة", "price": 25, "color": "a6dfd0"},
-	{"id": "magnet_pack", "name": "وجبة عملات", "description": "مغناطيس يعمل من بداية الجولة", "price": 20, "color": "eeb6d0"},
-	{"id": "boost", "name": "فلفل صاروخي", "description": "اندفاع سريع وحماية مع بداية الجولة", "price": 30, "color": "f1b17a"},
+	{"id": "shield", "name": "خوذة البيضة", "description": "اضغط أيقونتها وقت الحاجة لصدمة واحدة", "price": 250, "color": "a6dfd0"},
+	{"id": "magnet_pack", "name": "وجبة عملات", "description": "اضغط أيقونتها لجذب العملات حولك", "price": 200, "color": "eeb6d0"},
+	{"id": "boost", "name": "فلفل صاروخي", "description": "اضغط أيقونته للاندفاع مع الحماية", "price": 300, "color": "f1b17a"},
 ]
+const BAG := {"id": "bag", "name": "حقيبة النعامة", "prices": [1000, 2500, 5000]}
+const BAG_CAPACITIES := [1, 2, 3, 5]
 const STOCK_KEYS := {"shield": "shield", "magnet_pack": "magnet", "boost": "boost"}
-var levels := {"jump": 0, "slide": 0, "magnet": 0, "fortune": 0}
+var levels := {"jump": 0, "slide": 0, "magnet": 0, "fortune": 0, "bag": 0}
 var stock := {"shield": 0, "magnet": 0, "boost": 0}
 
 func catalog(tab: String) -> Array:
 	return TOOLS if tab == "tools" else UPGRADES
 
 func price(id: String) -> int:
+	if id == "bag":
+		return -1 if levels.bag >= BAG.prices.size() else int(BAG.prices[levels.bag])
 	for item in UPGRADES:
 		if item.id == id:
 			return -1 if levels[id] >= item.prices.size() else int(item.prices[levels[id]])
 	for item in TOOLS:
 		if item.id == id:
-			return -1 if stock[STOCK_KEYS[id]] >= 5 else int(item.price)
+			return -1 if stock_total() >= capacity() else int(item.price)
 	return -1
 
 func purchase(id: String, wallet: int) -> Dictionary:
+	if STOCK_KEYS.has(id) and stock_total() >= capacity():
+		return {"ok": false, "balance": wallet, "message": "الحقيبة ممتلئة. استخدم أداة أو طوّر الحقيبة"}
 	var cost := price(id)
 	if cost < 0: return {"ok": false, "balance": wallet, "message": "وصلت للحد الأقصى"}
 	if wallet < cost: return {"ok": false, "balance": wallet, "message": "اجمع عملات أكثر من اللعب"}
@@ -36,13 +42,16 @@ func purchase(id: String, wallet: int) -> Dictionary:
 	else: stock[STOCK_KEYS[id]] += 1
 	return {"ok": true, "balance": wallet - cost, "message": "تم الشراء! النعامة تقول شكرًا"}
 
-func take_run_tools() -> Dictionary:
-	var granted := {"shield": false, "magnet": false, "boost": false}
-	for key in stock:
-		if stock[key] > 0:
-			stock[key] -= 1
-			granted[key] = true
-	return granted
+func capacity() -> int:
+	return BAG_CAPACITIES[levels.bag]
+
+func stock_total() -> int:
+	return int(stock.shield + stock.magnet + stock.boost)
+
+func consume_tool(kind: String) -> bool:
+	if not stock.has(kind) or stock[kind] <= 0: return false
+	stock[kind] -= 1
+	return true
 
 func jump_impulse() -> float:
 	return 10.8 + levels.jump * 0.55
@@ -65,6 +74,8 @@ func load_data(raw: Variant) -> void:
 	var saved_levels: Variant = raw.get("levels", {})
 	var saved_stock: Variant = raw.get("stock", {})
 	for key in levels: levels[key] = _value(saved_levels, key, 3)
+	# Keep tools already purchased in older versions, even above the new bag limit.
+	# Further purchases stay blocked until enough tools are used or the bag grows.
 	for key in stock: stock[key] = _value(saved_stock, key, 5)
 
 func _value(raw: Variant, key: String, maximum: int) -> int:
