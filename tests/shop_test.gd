@@ -40,7 +40,7 @@ func _initialize() -> void:
 		result = shop.purchase("bag", wallet)
 		assert(result.ok)
 		wallet = result.balance
-		assert(shop.capacity() == [2, 3, 5][level])
+		assert(shop.capacity() == [3, 4, 5][level])
 		result = shop.purchase("magnet_pack", wallet)
 		assert(result.ok)
 		wallet = result.balance

@@ -6,6 +6,7 @@ const Pickup = preload("res://scripts/pickup.gd")
 const Interface = preload("res://scripts/interface.gd")
 const Sound = preload("res://scripts/audio.gd")
 const Shop = preload("res://scripts/shop.gd")
+const Challenges = preload("res://scripts/challenges.gd")
 enum Mode { MENU, COUNTDOWN, RUNNING, PAUSED, CRASHED, RESULTS }
 const SAVE_PATH := "user://progress.json"
 var save_path := "user://smoke-progress.json" if "--smoke" in OS.get_cmdline_user_args() else ("user://preview-progress.json" if "--capture" in OS.get_cmdline_user_args() else SAVE_PATH)
@@ -18,6 +19,10 @@ var runner: Node3D
 var ui: Control
 var audio: Node
 var entities: Array[Node3D] = []
+var entity_pool := {}
+var entities_created := 0
+var hud_elapsed := 0.0
+var mobile_profile := OS.has_feature("mobile") or "--mobile-preview" in OS.get_cmdline_user_args()
 var sparks: Array[Dictionary] = []
 var rng := RandomNumberGenerator.new()
 var distance := 0.0
@@ -30,7 +35,7 @@ var bank := 0
 var shop := Shop.new()
 var collected_tokens := 0
 var run_banked := true
-var mission := 0
+var challenges := Challenges.new()
 var powers := {"shield": 0.0, "magnet": 0.0, "boost": 0.0}
 var next_row_z := -60.0
 var row_index := 0
@@ -75,6 +80,10 @@ func _ready() -> void:
 	ui.fullscreen_requested.connect(toggle_fullscreen)
 	get_tree().auto_accept_quit = false
 	get_tree().quit_on_go_back = false
+	for kind in Pickup.KINDS:
+		var item := _new_entity(kind)
+		item.setup(kind, 1, -250)
+		_recycle_entity(item)
 	_build_menu_scene()
 	ui.show_menu()
 	startup_ready = true
@@ -94,16 +103,26 @@ func _build_menu_scene() -> void:
 		_add_entity("coin", 2, -52 - i * 4.0)
 
 func _add_entity(kind: String, lane: int, z: float) -> Node3D:
-	var item := Pickup.new()
-	add_child(item)
+	var item: Node3D = entity_pool[kind].pop_back() if entity_pool.has(kind) and not entity_pool[kind].is_empty() else _new_entity(kind)
 	item.setup(kind, lane, z)
 	entities.append(item)
 	return item
 
+func _new_entity(kind: String) -> Node3D:
+	var item := Pickup.new()
+	add_child(item)
+	entities_created += 1
+	return item
+
+func _recycle_entity(item: Node3D) -> void:
+	item.hide()
+	item.used = true
+	if not entity_pool.has(item.kind): entity_pool[item.kind] = []
+	entity_pool[item.kind].append(item)
+
 func _clear_entities() -> void:
 	for e in entities:
-		remove_child(e)
-		e.queue_free()
+		_recycle_entity(e)
 	entities.clear()
 	for p in sparks:
 		p.node.queue_free()
@@ -120,7 +139,6 @@ func start_run() -> void:
 	avoided = 0
 	stage = 1
 	speed = 17.0
-	mission = 0
 	powers = {"shield": 0.0, "magnet": 0.0, "boost": 0.0}
 	next_row_z = -60
 	row_index = 0
@@ -148,12 +166,12 @@ func plan_row(index: int, level: int) -> Dictionary:
 	if index == 2:
 		return {"safe": 1, "obstacles": [{"lane": 2, "kind": "train"}]}
 	var safe := rng.randi_range(0, 2)
-	var choices := ["barrier", "gate", "train"]
+	var choices := Pickup.OBSTACLES
 	var obstacles: Array[Dictionary] = []
 	for track in 3:
 		if track == safe: continue
 		if obstacles.is_empty() or rng.randf() < minf(0.80, 0.25 + level * 0.11):
-			obstacles.append({"lane": track, "kind": choices[rng.randi_range(0, 2)]})
+			obstacles.append({"lane": track, "kind": choices[(index - 3 + obstacles.size() * 3) % choices.size()]})
 	return {"safe": safe, "obstacles": obstacles}
 
 func road_power(index: int) -> String:
@@ -222,6 +240,7 @@ func _tick_run(delta: float) -> void:
 	speed = move_toward(speed, target_speed, delta * 9)
 	var amount := speed * delta
 	distance += amount
+	_challenge_event("distance", amount)
 	world.advance(amount)
 	runner.tick(delta, speed, powers.shield > 0 or powers.boost > 0)
 	world.set_camera(delta, speed, runner.position.x)
@@ -240,9 +259,11 @@ func _tick_run(delta: float) -> void:
 		var e := entities[i]
 		if e.used or e.position.z > 22:
 			entities.remove_at(i)
-			e.queue_free()
-	_update_mission()
-	_update_hud()
+			_recycle_entity(e)
+	hud_elapsed += delta
+	if hud_elapsed >= 0.10:
+		hud_elapsed = 0
+		_update_hud()
 	if distance > 135 and not first_help:
 		first_help = true
 		ui.toast("الأدوات المضيئة تساعدك   /   اجمعها في طريقك", 3)
@@ -262,6 +283,7 @@ func _tick_pickup(e: Node3D, delta: float) -> void:
 		if e.kind == "coin":
 			collected_tokens += 1
 			coins += shop.coin_value(collected_tokens)
+			_challenge_event("coins")
 			audio.play("coin")
 			_burst(e.position + Vector3(0, e.base_height, 0), "ffcd75", 4)
 		else:
@@ -282,6 +304,7 @@ func _tick_obstacle(e: Node3D) -> void:
 			runner.invulnerable = 1.25
 			e.used = true
 			avoided += 1
+			_challenge_event("avoided")
 			_burst(e.position + Vector3(0, 1.5, 0), "79e8d2", 16)
 			audio.play("power")
 			flash.color = Color(0.4, 1.0, 0.85, 0.18)
@@ -291,19 +314,20 @@ func _tick_obstacle(e: Node3D) -> void:
 	if not e.passed and dz > e.half_length + 0.5:
 		e.passed = true
 		avoided += 1
+		_challenge_event("avoided")
 
-func _update_mission() -> void:
-	if mission >= 3: return
-	var values := [coins / 25.0, distance / 500.0, avoided / 20.0]
-	if values[mission] >= 1.0:
-		mission += 1
-		coins += 10
-		ui.toast("تحدّي مكتمل!   +١٠ عملات", 2.5)
+func _challenge_event(event: String, amount: float = 1.0) -> void:
+	if mode != Mode.RUNNING: return
+	var reward: int = challenges.advance(event, amount)
+	if reward > 0:
+		bank += reward
+		save_data()
+		ui.toast("تحدّي مكتمل! +%s عملة · التحدّي التالي أصعب" % reward, 3)
 		audio.play("power")
+		_update_hud()
 
 func _update_hud() -> void:
-	var fractions := [minf(1, coins / 25.0), minf(1, distance / 500.0), minf(1, avoided / 20.0), 1.0]
-	ui.update_hud(distance, coins, speed, stage, powers, mission, fractions[mini(mission, 3)])
+	ui.update_hud(distance, coins, speed, stage, powers, challenges.description(), challenges.progress / challenges.target())
 
 func wallet_total() -> int:
 	return bank + (0 if run_banked else coins)
@@ -384,6 +408,8 @@ func action(which: String) -> void:
 		"jump": performed = runner.jump()
 		"slide": performed = runner.slide()
 	if performed:
+		if which == "jump": _challenge_event("jumps")
+		elif which == "slide": _challenge_event("slides")
 		audio.play("move" if which in ["left", "right"] else which)
 
 func _input(event: InputEvent) -> void:
@@ -467,6 +493,9 @@ func _notification(what: int) -> void:
 		get_tree().quit()
 
 func _burst(pos: Vector3, color: String, count: int) -> void:
+	if mobile_profile and count <= 4: return
+	count = mini(count, 4 if mobile_profile else 12)
+	count = mini(count, maxi(0, (10 if mobile_profile else 32) - sparks.size()))
 	for i in count:
 		var mesh := World.Art.box(self, pos, Vector3.ONE * rng.randf_range(0.06, 0.14), color, true)
 		sparks.append({"node": mesh, "velocity": Vector3(rng.randf_range(-3, 3), rng.randf_range(1, 5), rng.randf_range(-2, 3)), "life": rng.randf_range(0.3, 0.65)})
@@ -499,6 +528,7 @@ func _load_data() -> void:
 	best_distance = maxi(0, int(raw.get("best", 0)))
 	bank = maxi(0, int(raw.get("bank", 0)))
 	shop.load_data(raw.get("shop", {}))
+	challenges.load_data(raw.get("challenges", {}))
 	_apply_upgrades()
 	audio.muted = bool(raw.get("muted", false))
 	audio.music_enabled = bool(raw.get("music", true))
@@ -509,7 +539,7 @@ func save_data() -> void:
 	var temporary := save_path + ".tmp"
 	var f := FileAccess.open(temporary, FileAccess.WRITE)
 	if f == null: return
-	f.store_string(JSON.stringify({"version": 3, "best": best_distance, "bank": bank, "shop": shop.data(),
+	f.store_string(JSON.stringify({"version": 4, "best": best_distance, "bank": bank, "shop": shop.data(), "challenges": challenges.data(),
 		"muted": audio.muted, "music": audio.music_enabled, "effects": audio.effects_enabled}))
 	f.flush()
 	var valid := f.get_error() == OK
@@ -529,10 +559,13 @@ func _smoke_test() -> void:
 	var save_best := best_distance
 	var save_bank := bank
 	var save_shop := shop.data()
+	var save_challenges := challenges.data()
 	var save_muted: bool = audio.muted
 	shop = Shop.new()
+	challenges = Challenges.new()
 	_apply_upgrades()
 	var verified := 0
+	var seen_obstacles := {}
 	var pickup_count := 0
 	var last_pickup := -100
 	for index in 1000:
@@ -546,7 +579,16 @@ func _smoke_test() -> void:
 			var plan := plan_row(row, level)
 			for obstacle in plan.obstacles:
 				assert(obstacle.lane != plan.safe, "An obstacle occupied the reserved lane")
+				seen_obstacles[obstacle.kind] = true
 			verified += 1
+	assert(seen_obstacles.size() == 7, "Obstacle selection did not include every variant")
+	for kind in ["boulder", "barrels", "canopy", "cart"]:
+		var obstacle := _add_entity(kind, 1, -30)
+		assert(obstacle.is_obstacle() and obstacle.hits(0, false))
+		if kind in ["boulder", "barrels"]: assert(not obstacle.hits(1.5, false))
+		if kind == "canopy": assert(not obstacle.hits(0, true))
+		if kind == "cart": assert(obstacle.hits(2, true))
+		assert(obstacle.appearance.get_script() == null, "A pickup regenerated geometry during play")
 	start_run()
 	mode = Mode.RUNNING
 	assert(is_equal_approx(runner.model.global_position.z, runner.position.z), "Baked mount moved outside the player position")
@@ -676,14 +718,17 @@ func _smoke_test() -> void:
 		peak_entities = maxi(peak_entities, entities.size())
 	assert(stage == 5 and speed >= 35, "Difficulty did not reach the final stage")
 	assert(peak_entities < 100, "Entity cleanup failed")
-	assert(coins > 25 and avoided > 20 and mission == 3, "Long-run rewards failed")
+	assert(coins > 25 and avoided > 20 and challenges.completed >= 3, "Long-run rewards failed")
+	assert(entities_created < 100, "The scene pool grew without bound during a long run")
 	print("Long-run: %s m, stage %s, %s coins, %s avoided, peak %s entities." % [int(distance), stage, coins, avoided, peak_entities])
 	coins = 80
 	run_banked = false
 	var bank_before_death := bank
+	var tasks_before_death := challenges.data()
 	_end_run()
 	var credited := bank
 	assert(credited == bank_before_death + 80, "Death reset the existing wallet")
+	assert(challenges.data() == tasks_before_death, "Death reset challenge difficulty or progress")
 	_bank_run()
 	assert(bank == credited, "A run was credited twice")
 	_physics_process(1.0)
@@ -718,7 +763,7 @@ func _smoke_test() -> void:
 	buy_shop_item("magnet_pack")
 	buy_shop_item("bag")
 	buy_shop_item("boost")
-	assert(bank == 14250 and shop.stock_total() == 3 and shop.capacity() == 3)
+	assert(bank == 14250 and shop.stock_total() == 3 and shop.capacity() == 4)
 	var recovered := Shop.new()
 	var saved = JSON.parse_string(FileAccess.get_file_as_string(save_path))
 	recovered.load_data(saved.shop)
@@ -782,11 +827,12 @@ func _smoke_test() -> void:
 	bank = save_bank
 	shop = Shop.new()
 	shop.load_data(save_shop)
+	challenges.load_data(save_challenges)
 	_apply_upgrades()
 	audio.muted = save_muted
 	save_data()
 	mode = Mode.MENU
-	print("OASIS RUNNER: PASS — %s fair rows, rare road powers, cumulative wallet and backup recovery, manual tools, right-side icons, death loss, permanent upgrades, purchase warning and swipes." % verified)
+	print("OASIS RUNNER: PASS — %s fair rows, seven obstacle variants, pooled actors=%s, progressive saved challenges, wallet recovery, manual tools, death loss and swipes." % [verified, entities_created])
 	audio.shutdown()
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -809,6 +855,11 @@ func _capture() -> void:
 		ui.overlay.hide()
 		await get_tree().create_timer(0.2).timeout
 		get_viewport().get_texture().get_image().save_png("res://build/portrait-game.png")
+		_clear_entities()
+		for item in [["boulder", 0, -8], ["barrels", 2, -22], ["canopy", 1, -38], ["cart", 0, -58]]:
+			_add_entity(item[0], item[1], item[2])
+		await get_tree().create_timer(0.2).timeout
+		get_viewport().get_texture().get_image().save_png("res://build/obstacle-review.png")
 		ui.show_pause()
 		await get_tree().create_timer(0.2).timeout
 		get_viewport().get_texture().get_image().save_png("res://build/portrait-pause.png")

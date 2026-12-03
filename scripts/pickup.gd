@@ -1,6 +1,11 @@
 extends Node3D
 
 const Art = preload("res://scripts/art.gd")
+const OBSTACLES := ["barrier", "gate", "train", "boulder", "barrels", "canopy", "cart"]
+const KINDS := ["coin", "shield", "magnet", "boost", "barrier", "gate", "train", "boulder", "barrels", "canopy", "cart"]
+static var appearances := {}
+var bake_mode := false
+var appearance: Node3D
 var kind := "coin"
 var lane := 1
 var used := false
@@ -15,6 +20,21 @@ func setup(type: String, track: int, z: float) -> void:
 	lane = track
 	position = Vector3((lane - 1) * 3.0, 0, z)
 	phase = randf() * TAU
+	used = false
+	passed = false
+	half_length = {"barrier": 0.55, "gate": 0.7, "train": 4.0, "boulder": 0.85, "barrels": 0.6, "canopy": 1.0, "cart": 1.6}.get(kind, 0.4)
+	base_height = 1.5 if kind in ["shield", "magnet", "boost"] else 1.15
+	if not bake_mode:
+		if appearance == null:
+			if not appearances.has(kind): appearances[kind] = load("res://assets/baked/pickup-" + kind + ".scn")
+			appearance = appearances[kind].instantiate()
+			add_child(appearance)
+			spin = appearance.get_node_or_null("Spin")
+		if spin:
+			spin.rotation = Vector3.ZERO
+			spin.position.y = base_height
+		show()
+		return
 	match kind:
 		"coin":
 			spin = Node3D.new()
@@ -24,7 +44,6 @@ func setup(type: String, track: int, z: float) -> void:
 			coin.material_override.metallic = 0.45
 			coin.material_override.roughness = 0.30
 			Art.ring(spin, 0.31, 0.035, "ffdc8a")
-			Art.sign_text(spin, "و", Vector3(0, 0.01, 0.055), Color("fff0ae"), 35)
 			spin.position.y = base_height
 		"barrier":
 			half_length = 0.55
@@ -60,6 +79,32 @@ func setup(type: String, track: int, z: float) -> void:
 					wheel.rotation.z = PI / 2
 				Art.rounded_box(self, Vector3(side * 1.25, 0.99, 0), Vector3(0.06, 0.24, 7.0), "6b9686", 0.025)
 			Art.sign_text(self, "الواحة", Vector3(0, 2.65, 3.95), Color("375a57"), 36)
+		"boulder":
+			Art.ellipsoid(self, Vector3(0, 0.65, 0), Vector3(2.1, 1.4, 1.8), "a8937e")
+			Art.ellipsoid(self, Vector3(-0.6, 0.46, 0.12), Vector3(0.9, 0.8, 1.4), "bdab91")
+			Art.ellipsoid(self, Vector3(0.45, 0.75, 0.2), Vector3(0.65, 0.4, 0.8), "c8b69a")
+		"barrels":
+			for x in [-0.63, 0.63]:
+				Art.cylinder(self, Vector3(x, 0.61, 0), 0.52, 1.22, "ad7453")
+				for y in [0.17, 1.02]:
+					var hoop := Art.ring(self, 0.53, 0.045, "546b68")
+					hoop.rotation.x = PI / 2
+					hoop.position = Vector3(x, y, 0)
+		"canopy":
+			for x in [-1.18, 1.18]: Art.capsule(self, Vector3(x, 1.4, 0), 0.09, 2.8, "967958")
+			Art.ellipsoid(self, Vector3(0, 2.60, 0), Vector3(2.9, 0.55, 2.2), "b77269")
+			for x in [-0.9, -0.45, 0.0, 0.45, 0.9]:
+				Art.capsule(self, Vector3(x, 2.3, 0.8), 0.14, 0.6, "e2bf92")
+			Art.sign_text(self, "انزلق", Vector3(0, 2.65, 1.02), Color("fff0ce"), 42)
+		"cart":
+			Art.rounded_box(self, Vector3(0, 1.0, 0), Vector3(2.3, 1.6, 3.0), "ae7955", 0.2)
+			Art.rounded_box(self, Vector3(0, 1.84, 0), Vector3(2.4, 0.2, 3.1), "dbbc83", 0.09)
+			for x in [-0.65, 0.0, 0.65]:
+				Art.ellipsoid(self, Vector3(x, 2.25, 0), Vector3(0.7, 0.9, 1.6), "a9a87a")
+			for x in [-1.1, 1.1]:
+				for zpos in [-0.95, 0.95]:
+					var wheel := Art.cylinder(self, Vector3(x, 0.4, zpos), 0.38, 0.2, "4a5955")
+					wheel.rotation.z = PI / 2
 		"shield", "magnet", "boost":
 			base_height = 1.5
 			spin = Node3D.new()
@@ -93,11 +138,12 @@ func animate(delta: float, time: float) -> void:
 		spin.position.y = base_height + sin(time * 3.5 + phase) * 0.12
 
 func is_obstacle() -> bool:
-	return kind in ["barrier", "gate", "train"]
+	return kind in OBSTACLES
 
 func hits(height: float, sliding: bool) -> bool:
 	match kind:
-		"barrier": return height < 1.30
-		"gate": return not sliding or height > 0.20
-		"train": return true
+		"barrier", "barrels": return height < 1.30
+		"boulder": return height < 1.40
+		"gate", "canopy": return not sliding or height > 0.20
+		"train", "cart": return true
 	return false

@@ -13,7 +13,7 @@ const TOOLS := [
 	{"id": "boost", "name": "فلفل صاروخي", "description": "اضغط أيقونته للاندفاع مع الحماية", "price": 300, "color": "f1b17a"},
 ]
 const BAG := {"id": "bag", "name": "حقيبة النعامة", "prices": [1000, 2500, 5000]}
-const BAG_CAPACITIES := [1, 2, 3, 5]
+const BAG_CAPACITIES := [1, 3, 4, 5]
 const STOCK_KEYS := {"shield": "shield", "magnet_pack": "magnet", "boost": "boost"}
 var levels := {"jump": 0, "slide": 0, "magnet": 0, "fortune": 0, "bag": 0}
 var stock := {"shield": 0, "magnet": 0, "boost": 0}

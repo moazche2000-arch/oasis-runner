@@ -30,10 +30,12 @@ var power_label: Label
 var inventory: Control
 var inventory_title: Label
 var tool_buttons := {}
+var inventory_state: Array = []
 var mission_label: Label
 var progress: ProgressBar
 var best_label: Label
 var bank_label: Label
+var challenge_preview: Label
 var sound_button: Button
 var stage_mark: Label
 var toast_time := 0.0
@@ -181,6 +183,11 @@ func _build_menu() -> void:
 	_place(best_label, 65, 737, 230, 40)
 	bank_label = _label(menu, "", 17, MUTED)
 	_place(bank_label, 307, 737, 250, 40)
+	challenge_preview = _label(menu, "", 19, MINT)
+	challenge_preview.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	challenge_preview.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	challenge_preview.add_theme_stylebox_override("normal", _style(Color(0.05, 0.12, 0.16, 0.88), 12))
+	_place(challenge_preview, 64, 550, 473, 76)
 	stage_mark = _label(menu, "حي النخيل\nالواحة · ممر الغروب", 19, CREAM)
 	stage_mark.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	var strip := _label(menu, "اسحب بإصبعك يمينًا ويسارًا لتغيير المسار", 16, MUTED)
@@ -252,7 +259,7 @@ func _build_hud() -> void:
 	inventory = Control.new()
 	inventory.mouse_filter = MOUSE_FILTER_IGNORE
 	hud.add_child(inventory)
-	inventory_title = _label(inventory, "", 17, CREAM)
+	inventory_title = _label(inventory, "", 16, CREAM)
 	inventory_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	inventory_title.add_theme_stylebox_override("normal", _style(Color(0.05, 0.12, 0.16, 0.9), 10))
 	for kind in TOOL_ICONS:
@@ -285,6 +292,9 @@ func _build_hud() -> void:
 	_refresh_inventory()
 
 func _refresh_inventory() -> void:
+	var state := [size, game.shop.stock.shield, game.shop.stock.magnet, game.shop.stock.boost, game.shop.capacity(), game.mode, game.powers.shield > 0, game.powers.magnet > 0, game.powers.boost > 0]
+	if state == inventory_state: return
+	inventory_state = state
 	var kinds: Array[String] = []
 	for kind in tool_buttons:
 		var button: Button = tool_buttons[kind]
@@ -296,7 +306,6 @@ func _refresh_inventory() -> void:
 		if count > 0: kinds.append(kind)
 	inventory.visible = not kinds.is_empty()
 	inventory_title.text = ar("الحقيبة\n%s من %s" % [game.shop.stock_total(), game.shop.capacity()])
-	inventory_title.add_theme_font_size_override("font_size", 16)
 	_place(inventory, size.x - 128, maxf(216, size.y * 0.31), 108, 342)
 	_place(inventory_title, 0, 0, 108, 58)
 	for i in kinds.size():
@@ -352,6 +361,7 @@ func show_menu() -> void:
 	if game:
 		best_label.text = ar("أفضل مسافة   %s م" % game.best_distance)
 		bank_label.text = ar("عملاتك   %s  ●" % game.bank)
+		challenge_preview.text = ar(game.challenges.description())
 		refresh_audio()
 
 func show_game() -> void:
@@ -518,7 +528,7 @@ func close_shop() -> void:
 func refresh_audio() -> void:
 	sound_button.text = "الصوت: صامت" if game.audio.muted else "الصوت: يعمل"
 
-func update_hud(distance: float, coins: int, speed: float, stage: int, powers: Dictionary, mission: int, fraction: float) -> void:
+func update_hud(distance: float, coins: int, speed: float, stage: int, powers: Dictionary, mission: String, fraction: float) -> void:
 	_refresh_inventory()
 	distance_label.text = ar(int(distance))
 	coins_label.text = ar("●  %s" % game.wallet_total())
@@ -532,8 +542,7 @@ func update_hud(distance: float, coins: int, speed: float, stage: int, powers: D
 			active.append("%s  %sث" % [{"shield": "+ درع", "magnet": "∩ مغناطيس", "boost": "ϟ اندفاع"}[k], ceili(powers[k])])
 	power_label.text = ar("     ·     ".join(active))
 	power_label.visible = not active.is_empty()
-	var missions := ["اجمع 25 عملة", "اركض لمسافة 500 متر", "تجاوز 20 عقبة", "تحديات الجولة مكتملة ✓"]
-	mission_label.text = ar("◇  " + missions[mini(mission, 3)])
+	mission_label.text = ar("◇ " + mission)
 	progress.value = fraction * 100
 
 func toast(value: String, duration: float = 2.5) -> void:
@@ -554,8 +563,9 @@ func _draw() -> void:
 	var intensity: float = clampf((game.speed - 24) / 22.0, 0, 0.6)
 	if intensity <= 0: return
 	var center := size * Vector2(0.5, 0.43)
-	for i in 20:
-		var a := i * TAU / 20.0 + 0.09
+	var rays := 6 if mobile_ui else 20
+	for i in rays:
+		var a := i * TAU / rays + 0.09
 		var direction := Vector2(cos(a), sin(a))
 		var t: float = fmod(game.elapsed * 0.8 + i * 0.137, 1.0)
 		var from := center + direction * size.length() * (0.32 + t * 0.23)
@@ -613,6 +623,7 @@ func _layout_portrait() -> void:
 	description.text = "نعامة، صحن زحلقة، وقرارات مشكوك فيها."
 	description.add_theme_font_size_override("font_size", 22)
 	_place(description, 32, 479, width - 64, 48)
+	_place(challenge_preview, 32, minf(560, height - 406), width - 64, 76)
 	_place(menu.get_node("Start"), 32, height - 298, width - 64, 88)
 	menu.get_node("Start").add_theme_font_size_override("font_size", 28)
 	_place(menu.get_node("Help"), 32, height - 195, (width - 80) / 2, 72)
@@ -640,7 +651,8 @@ func _layout_portrait() -> void:
 		_place(hud.get_node("SpeedPanel"), 28, height - 147, 224, 94)
 		_place(hud.get_node("MissionPanel"), 276, height - 147, width - 304, 94)
 		_place(mission_label, 18, 10, width - 340, 45)
-		mission_label.add_theme_font_size_override("font_size", 20)
+		mission_label.add_theme_font_size_override("font_size", 17)
+		mission_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_place(progress, 18, 67, width - 340, 7)
 		_place(power_label, 28, height - 226, width - 56, 64)
 		power_label.add_theme_font_size_override("font_size", 18)

@@ -10,6 +10,7 @@ var environment: WorldEnvironment
 var rng := RandomNumberGenerator.new()
 var traveled := 0.0
 var bake_mode := false
+var mobile_profile := OS.has_feature("mobile") or "--mobile-preview" in OS.get_cmdline_user_args()
 
 func _ready() -> void:
 	if bake_mode:
@@ -22,15 +23,16 @@ func _ready() -> void:
 	camera = city.get_node("Camera")
 	environment = city.get_node("Environment")
 	_apply_soft_rendering(city)
-	if OS.has_feature("mobile"):
+	if mobile_profile:
+		Engine.max_fps = 60
 		for child in city.get_children():
 			if child is DirectionalLight3D: child.shadow_enabled = false
 	set_camera(0, 0, 0, true)
 
 func _apply_soft_rendering(city: Node3D) -> void:
 	# Apply at runtime so the existing Android launcher also receives the improvement.
-	get_viewport().msaa_3d = Viewport.MSAA_2X if OS.has_feature("mobile") else Viewport.MSAA_4X
-	get_viewport().scaling_3d_scale = 1.0
+	get_viewport().msaa_3d = Viewport.MSAA_2X if mobile_profile else Viewport.MSAA_4X
+	get_viewport().scaling_3d_scale = 0.85 if mobile_profile else 1.0
 	var env := environment.environment
 	env.ambient_light_energy = 0.55
 	env.ambient_light_color = Color("d8e0df")
@@ -265,6 +267,7 @@ func advance(amount: float) -> void:
 		c.position.z += amount
 		if c.position.z > 36:
 			c.position.z -= LENGTH * COUNT
+		if mobile_profile: c.visible = c.position.z >= -128
 
 func set_camera(delta: float, speed: float, player_x: float, menu: bool = false) -> void:
 	var dest := Vector3(-4.8, 5.5, 13.5) if menu else Vector3(player_x * 0.14, 5.5, 13)
