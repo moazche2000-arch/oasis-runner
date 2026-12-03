@@ -10,6 +10,8 @@ enum Mode { MENU, COUNTDOWN, RUNNING, PAUSED, CRASHED, RESULTS }
 const SAVE_PATH := "user://progress.json"
 var save_path := "user://smoke-progress.json" if "--smoke" in OS.get_cmdline_user_args() else ("user://preview-progress.json" if "--capture" in OS.get_cmdline_user_args() else SAVE_PATH)
 const POWER_LENGTHS := {"shield": 16.0, "magnet": 11.0, "boost": 6.0}
+const POWER_FIRST_ROW := 12
+const POWER_ROW_INTERVAL := 24
 var mode := Mode.MENU
 var world: Node3D
 var runner: Node3D
@@ -154,6 +156,10 @@ func plan_row(index: int, level: int) -> Dictionary:
 			obstacles.append({"lane": track, "kind": choices[rng.randi_range(0, 2)]})
 	return {"safe": safe, "obstacles": obstacles}
 
+func road_power(index: int) -> String:
+	if index < POWER_FIRST_ROW or (index - POWER_FIRST_ROW) % POWER_ROW_INTERVAL != 0: return ""
+	return ["shield", "magnet", "boost"][int((index - POWER_FIRST_ROW) / POWER_ROW_INTERVAL) % 3]
+
 func _spawn_ahead() -> void:
 	while next_row_z > -160:
 		var plan := plan_row(row_index, stage)
@@ -162,10 +168,8 @@ func _spawn_ahead() -> void:
 		var safe: int = plan.safe
 		for j in 5:
 			_add_entity("coin", safe, next_row_z + 10 - j * 3.7)
-		if row_index == 2 or (row_index > 2 and row_index % 6 == 2):
-			var types := ["shield", "magnet", "boost"]
-			var type: String = types[(int(row_index / 6)) % 3]
-			_add_entity(type, safe, next_row_z + 16)
+		var power := road_power(row_index)
+		if not power.is_empty(): _add_entity(power, safe, next_row_z + 16)
 		row_index += 1
 		next_row_z -= maxf(31.0, speed * (1.68 - minf(stage, 5) * 0.07))
 
@@ -301,6 +305,9 @@ func _update_hud() -> void:
 	var fractions := [minf(1, coins / 25.0), minf(1, distance / 500.0), minf(1, avoided / 20.0), 1.0]
 	ui.update_hud(distance, coins, speed, stage, powers, mission, fractions[mini(mission, 3)])
 
+func wallet_total() -> int:
+	return bank + (0 if run_banked else coins)
+
 func _end_run() -> void:
 	if mode != Mode.RUNNING: return
 	mode = Mode.CRASHED
@@ -309,6 +316,9 @@ func _end_run() -> void:
 	audio.play("hit")
 	flash.color = Color(1, 0.35, 0.18, 0.38)
 	_burst(runner.position + Vector3(0, 1, 0), "ffa277", 14)
+	shop.lose_round_tools()
+	for kind in powers: powers[kind] = 0.0
+	_update_hud()
 	_bank_run()
 
 func _bank_run() -> void:
@@ -473,9 +483,18 @@ func _tick_sparks(delta: float) -> void:
 			p.node.queue_free()
 			sparks.remove_at(i)
 
+func _read_save(path: String) -> Variant:
+	if not FileAccess.file_exists(path): return null
+	var parser := JSON.new()
+	if parser.parse(FileAccess.get_file_as_string(path)) == OK and parser.data is Dictionary:
+		return parser.data
+	return null
+
 func _load_data() -> void:
-	if not FileAccess.file_exists(save_path): return
-	var raw = JSON.parse_string(FileAccess.get_file_as_string(save_path))
+	var raw: Variant = null
+	for candidate in [save_path, save_path + ".bak"]:
+		raw = _read_save(candidate)
+		if raw is Dictionary: break
 	if not raw is Dictionary: return
 	best_distance = maxi(0, int(raw.get("best", 0)))
 	bank = maxi(0, int(raw.get("bank", 0)))
@@ -487,10 +506,23 @@ func _load_data() -> void:
 	audio.apply()
 
 func save_data() -> void:
-	var f := FileAccess.open(save_path, FileAccess.WRITE)
-	if f:
-		f.store_string(JSON.stringify({"version": 3, "best": best_distance, "bank": bank, "shop": shop.data(),
-			"muted": audio.muted, "music": audio.music_enabled, "effects": audio.effects_enabled}))
+	var temporary := save_path + ".tmp"
+	var f := FileAccess.open(temporary, FileAccess.WRITE)
+	if f == null: return
+	f.store_string(JSON.stringify({"version": 3, "best": best_distance, "bank": bank, "shop": shop.data(),
+		"muted": audio.muted, "music": audio.music_enabled, "effects": audio.effects_enabled}))
+	f.flush()
+	var valid := f.get_error() == OK
+	f.close()
+	if not valid: return
+	if FileAccess.file_exists(save_path):
+		# Retain only valid saves as the recovery copy.
+		if _read_save(save_path) is Dictionary:
+			DirAccess.remove_absolute(save_path + ".bak")
+			if DirAccess.rename_absolute(save_path, save_path + ".bak") != OK: return
+		else: DirAccess.remove_absolute(save_path)
+	if DirAccess.rename_absolute(temporary, save_path) != OK:
+		push_warning("Could not finish saving the game; previous wallet remains in the backup.")
 
 func _smoke_test() -> void:
 	# Explicit developer-only integration probe, never used during normal play.
@@ -501,6 +533,14 @@ func _smoke_test() -> void:
 	shop = Shop.new()
 	_apply_upgrades()
 	var verified := 0
+	var pickup_count := 0
+	var last_pickup := -100
+	for index in 1000:
+		if not road_power(index).is_empty():
+			assert(index >= 12 and index - last_pickup >= 24, "Road power-ups are too frequent")
+			last_pickup = index
+			pickup_count += 1
+	assert(pickup_count == 42, "Power-up density should be roughly a quarter of the previous density")
 	for level in range(1, 6):
 		for row in 200:
 			var plan := plan_row(row, level)
@@ -640,16 +680,36 @@ func _smoke_test() -> void:
 	print("Long-run: %s m, stage %s, %s coins, %s avoided, peak %s entities." % [int(distance), stage, coins, avoided, peak_entities])
 	coins = 80
 	run_banked = false
+	var bank_before_death := bank
 	_end_run()
 	var credited := bank
+	assert(credited == bank_before_death + 80, "Death reset the existing wallet")
 	_bank_run()
 	assert(bank == credited, "A run was credited twice")
 	_physics_process(1.0)
 	assert(mode == Mode.RESULTS)
+	start_run()
+	assert(wallet_total() == credited and ui.coins_label.text.contains(ui.ar(credited)), "New round reset the displayed total wallet")
+	countdown = 0
+	_physics_process(0.016)
+	coins = 17
+	_update_hud()
+	assert(wallet_total() == credited + 17 and ui.coins_label.text.contains(ui.ar(credited + 17)))
+	_end_run()
+	assert(bank == credited + 17 and wallet_total() == bank, "Two rounds did not accumulate, or coins were counted twice")
+	save_data()
+	var interrupted := FileAccess.open(save_path, FileAccess.WRITE)
+	interrupted.store_string("{interrupted")
+	interrupted.close()
+	bank = 0
+	_load_data()
+	assert(bank == credited + 17, "Wallet backup did not recover an interrupted save")
+	save_data()
+	_physics_process(1.0)
 	bank = 20000
 	ui.show_shop("results")
 	buy_shop_item("jump")
-	assert(bank == 19550 and shop.levels.jump == 1 and is_equal_approx(runner.jump_impulse, 11.35))
+	assert(bank == 18500 and shop.levels.jump == 1 and is_equal_approx(runner.jump_impulse, 11.35))
 	buy_shop_item("shield")
 	var full_bag_balance := bank
 	buy_shop_item("magnet_pack")
@@ -658,7 +718,7 @@ func _smoke_test() -> void:
 	buy_shop_item("magnet_pack")
 	buy_shop_item("bag")
 	buy_shop_item("boost")
-	assert(bank == 15300 and shop.stock_total() == 3 and shop.capacity() == 3)
+	assert(bank == 14250 and shop.stock_total() == 3 and shop.capacity() == 3)
 	var recovered := Shop.new()
 	var saved = JSON.parse_string(FileAccess.get_file_as_string(save_path))
 	recovered.load_data(saved.shop)
@@ -674,6 +734,8 @@ func _smoke_test() -> void:
 	countdown = 0
 	_physics_process(0.016)
 	assert(mode == Mode.RUNNING and shop.stock_total() == 3)
+	for button in ui.tool_buttons.values():
+		assert(button.size.x == 84 and button.position.x + ui.inventory.position.x > ui.size.x * 0.75, "Tool icons are not smaller and on the right")
 	assert(powers.shield == 0 and powers.magnet == 0 and powers.boost == 0, "Stored tools activated automatically")
 	pause_run()
 	use_inventory_tool("shield")
@@ -695,10 +757,15 @@ func _smoke_test() -> void:
 	var saved_inventory = JSON.parse_string(FileAccess.get_file_as_string(save_path))
 	assert(saved_inventory.shop.stock.magnet == 0 and saved_inventory.shop.stock.boost == 1, "Manual use was not saved immediately")
 	_clear_entities()
+	var owned_levels: Dictionary = shop.levels.duplicate()
 	_end_run()
-	assert(shop.stock.boost == 1 and shop.stock.shield == 1, "Crash consumed unused stock")
+	assert(shop.stock_total() == 0 and shop.levels == owned_levels, "Death must remove tools and retain permanent upgrades")
+	var death_save = JSON.parse_string(FileAccess.get_file_as_string(save_path))
+	assert(death_save.shop.stock.shield == 0 and death_save.shop.stock.boost == 0, "Lost tools reappear after loading the save")
 	start_run()
-	assert(shop.stock.boost == 1 and shop.stock.shield == 1, "Next run consumed unused stock")
+	assert(shop.stock_total() == 0 and shop.levels == owned_levels, "Lost tools returned next round or upgrades were lost")
+	ui.show_shop("results", "tools")
+	assert(ui.modal.get_node("ToolsDeathWarning").text.contains("حتى لو لم تستخدمها"), "Store must warn about unused tools being lost")
 	assert(ui.ar(1234567890) == "١٢٣٤٥٦٧٨٩٠")
 	var foreign := RegEx.new()
 	foreign.compile("[A-Za-z←→↑↓↻]")
@@ -719,7 +786,7 @@ func _smoke_test() -> void:
 	audio.muted = save_muted
 	save_data()
 	mode = Mode.MENU
-	print("OASIS RUNNER: PASS — %s fair rows, ostrich, swipe, powers, bag capacity, manual icon use, pause/touch guards, immediate save, unused stock retained, Arabic UI." % verified)
+	print("OASIS RUNNER: PASS — %s fair rows, rare road powers, cumulative wallet and backup recovery, manual tools, right-side icons, death loss, permanent upgrades, purchase warning and swipes." % verified)
 	audio.shutdown()
 	await get_tree().process_frame
 	await get_tree().process_frame

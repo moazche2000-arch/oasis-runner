@@ -21,10 +21,39 @@ func _ready() -> void:
 		segments.append(city.get_node("Chunk%02d" % i))
 	camera = city.get_node("Camera")
 	environment = city.get_node("Environment")
+	_apply_soft_rendering(city)
 	if OS.has_feature("mobile"):
 		for child in city.get_children():
 			if child is DirectionalLight3D: child.shadow_enabled = false
 	set_camera(0, 0, 0, true)
+
+func _apply_soft_rendering(city: Node3D) -> void:
+	# Apply at runtime so the existing Android launcher also receives the improvement.
+	get_viewport().msaa_3d = Viewport.MSAA_2X if OS.has_feature("mobile") else Viewport.MSAA_4X
+	get_viewport().scaling_3d_scale = 1.0
+	var env := environment.environment
+	env.ambient_light_energy = 0.55
+	env.ambient_light_color = Color("d8e0df")
+	env.fog_light_color = Color("c6b1a0")
+	env.fog_light_energy = 0.60
+	env.fog_density = 0.0038
+	var sky_material := env.sky.sky_material as ProceduralSkyMaterial
+	if sky_material:
+		sky_material.sky_top_color = Color("718b9b")
+		sky_material.sky_horizon_color = Color("e8bb9e")
+		sky_material.ground_bottom_color = Color("a2b5ba")
+		sky_material.ground_horizon_color = Color("dbb9a5")
+		sky_material.sky_curve = 0.28
+	for child in city.get_children():
+		if child is DirectionalLight3D:
+			if child.light_energy > 0.5:
+				child.light_energy = 0.78
+				child.light_color = Color("ffe1ba")
+				child.shadow_opacity = 0.42
+			else:
+				child.light_energy = 0.23
+				child.light_color = Color("c1d8dc")
+	Art.soften_materials(city)
 
 func build_procedural() -> void:
 	rng.seed = 90721

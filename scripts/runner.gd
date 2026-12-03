@@ -36,6 +36,7 @@ func _ready() -> void:
 		var mount := MOUNT.instantiate()
 		mount.transform = Transform3D.IDENTITY
 		add_child(mount)
+		Art.soften_materials(mount)
 		_cache_nodes(mount)
 	reset()
 

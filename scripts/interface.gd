@@ -23,6 +23,7 @@ var toast_label: Label
 var countdown_label: Label
 var distance_label: Label
 var coins_label: Label
+var round_coins_label: Label
 var speed_label: Label
 var stage_label: Label
 var power_label: Label
@@ -216,6 +217,8 @@ func _build_hud() -> void:
 	stage_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	coins_label = _label(hud, "●  0", 30, Color("ffcf7a"), true)
 	coins_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	round_coins_label = _label(hud, "", 16, MUTED)
+	round_coins_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_button(hud, "Ⅱ", Rect2(0, 0, 58, 52), func(): pause_requested.emit()).name = "Pause"
 	var speed_panel := Panel.new()
 	speed_panel.name = "SpeedPanel"
@@ -253,7 +256,7 @@ func _build_hud() -> void:
 	inventory_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	inventory_title.add_theme_stylebox_override("normal", _style(Color(0.05, 0.12, 0.16, 0.9), 10))
 	for kind in TOOL_ICONS:
-		var button := _button(inventory, "", Rect2(0, 36, 106, 106), Callable(game, "use_inventory_tool").bind(kind))
+		var button := _button(inventory, "", Rect2(12, 66, 84, 84), Callable(game, "use_inventory_tool").bind(kind))
 		button.name = "Use_" + kind
 		button.tooltip_text = "استخدم " + TOOL_NAMES[kind]
 		var icon := TextureRect.new()
@@ -263,7 +266,7 @@ func _build_hud() -> void:
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		icon.mouse_filter = MOUSE_FILTER_IGNORE
 		button.add_child(icon)
-		_place(icon, 22, 7, 62, 62)
+		_place(icon, 17, 6, 50, 50)
 		var count := _label(button, "", 19, INK)
 		count.name = "Count"
 		count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -273,11 +276,11 @@ func _build_hud() -> void:
 		badge_style.content_margin_top = 0
 		badge_style.content_margin_bottom = 0
 		count.add_theme_stylebox_override("normal", badge_style)
-		_place(count, 72, -7, 34, 33)
-		var title := _label(button, TOOL_NAMES[kind], 17, CREAM)
+		_place(count, 59, -4, 28, 27)
+		var title := _label(button, TOOL_NAMES[kind], 14, CREAM)
 		title.name = "Title"
 		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		_place(title, 2, 71, 102, 29)
+		_place(title, 2, 58, 80, 23)
 		tool_buttons[kind] = button
 	_refresh_inventory()
 
@@ -292,13 +295,12 @@ func _refresh_inventory() -> void:
 		button.get_node("Title").text = "يعمل الآن" if game.powers[kind] > 0 else TOOL_NAMES[kind]
 		if count > 0: kinds.append(kind)
 	inventory.visible = not kinds.is_empty()
-	inventory_title.text = ar("حقيبتك: %s من %s · اضغط الأداة لاستخدامها" % [game.shop.stock_total(), game.shop.capacity()])
-	_place(inventory, 0, size.y - 383, size.x, 150)
-	var title_width := minf(540, size.x - 30)
-	_place(inventory_title, (size.x - title_width) / 2, 0, title_width, 32)
-	var start_x := (size.x - kinds.size() * 106 - maxi(0, kinds.size() - 1) * 16) / 2.0
+	inventory_title.text = ar("الحقيبة\n%s من %s" % [game.shop.stock_total(), game.shop.capacity()])
+	inventory_title.add_theme_font_size_override("font_size", 16)
+	_place(inventory, size.x - 128, maxf(216, size.y * 0.31), 108, 342)
+	_place(inventory_title, 0, 0, 108, 58)
 	for i in kinds.size():
-		_place(tool_buttons[kinds[i]], start_x + i * 122, 36, 106, 106)
+		_place(tool_buttons[kinds[i]], 12, 66 + i * 96, 84, 84)
 
 func is_hud_button_at(point: Vector2) -> bool:
 	if hud.get_node("Pause").get_global_rect().has_point(point): return true
@@ -416,7 +418,7 @@ func show_help() -> void:
 		hint.add_theme_font_size_override("font_size", 21)
 	_place(hint, 43, 497, 506, 74)
 	if mobile_ui:
-		var version := _label(modal, "الإصدار ١٫٢٫٠ · طوّر النعامة من المتجر", 16, MUTED)
+		var version := _label(modal, "عند الموت تفقد أدوات الحقيبة حتى لو لم تستخدمها", 16, ORANGE)
 		_place(version, 43, 592, 506, 35)
 	_button(modal, "جاهز، يلا!", Rect2(42, 655 if mobile_ui else 593, 506, 80 if mobile_ui else 61), func():
 		overlay.hide()
@@ -439,8 +441,7 @@ func show_results(distance: int, coins: int, near_misses: int, new_best: bool) -
 	_button(modal, "محاولة جديدة", Rect2(42, 470, 506, 80 if mobile_ui else 64), func(): start_requested.emit(), true)
 	_button(modal, "متجر النعامة", Rect2(42, 568, 506, 80), func(): show_shop("results"))
 	_button(modal, "القائمة الرئيسية", Rect2(42, 666, 506, 72), func(): home_requested.emit())
-	var hint := _label(modal, "كل محاولة فرصة لرقم جديد", 14, MUTED)
-	if mobile_ui: hint.text = "كل محاولة فرصة لرقم جديد"
+	var hint := _label(modal, "فقدت أدوات الجولة؛ تطويراتك الدائمة محفوظة", 18, ORANGE)
 	_place(hint, 43, 771, 506, 35)
 
 func show_shop(return_to: String = "results", tab: String = "upgrades") -> void:
@@ -500,7 +501,13 @@ func show_shop(return_to: String = "results", tab: String = "upgrades") -> void:
 	var feedback := _label(modal, message, 20, MINT)
 	feedback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_place(feedback, 34, 888, 592, 50)
+	_place(feedback, 34, 876 if tab == "tools" else 888, 592, 29 if tab == "tools" else 50)
+	if tab == "tools":
+		var warning := _label(modal, "تنبيه: عند الموت تفقد كل أدوات الحقيبة، حتى لو لم تستخدمها", 18, ORANGE)
+		warning.name = "ToolsDeathWarning"
+		warning.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_place(warning, 34, 908, 592, 40)
 	_button(modal, "رجوع", Rect2(32, 954, 596, 72), close_shop, true)
 
 func close_shop() -> void:
@@ -514,7 +521,8 @@ func refresh_audio() -> void:
 func update_hud(distance: float, coins: int, speed: float, stage: int, powers: Dictionary, mission: int, fraction: float) -> void:
 	_refresh_inventory()
 	distance_label.text = ar(int(distance))
-	coins_label.text = ar("●  %s" % coins)
+	coins_label.text = ar("●  %s" % game.wallet_total())
+	round_coins_label.text = ar("الجولة: %s" % coins)
 	speed_label.text = ar(int(speed * 3.6))
 	var names := ["البداية", "إيقاع المدينة", "خط سريع", "فوق الحدود", "بلا حدود"]
 	stage_label.text = ar("المرحلة %s  ·  %s" % [stage, names[mini(stage - 1, 4)]])
@@ -569,6 +577,7 @@ func _layout() -> void:
 		hud.get_node("TopShade").size.x = size.x
 		_place(stage_label, size.x / 2 - 190, 33, 380, 52)
 		_place(coins_label, size.x - 315, 27, 180, 57)
+		_place(round_coins_label, size.x - 315, 80, 180, 28)
 		_place(hud.get_node("Pause"), size.x - 93, 30, 58, 52)
 		_place(hud.get_node("SpeedPanel"), 34, size.y - 117, 230, 83)
 		_place(hud.get_node("MissionPanel"), size.x - 308, size.y - 117, 274, 83)
@@ -624,6 +633,7 @@ func _layout_portrait() -> void:
 		_place(hud.get_node("DistanceTitle"), 32, 80, 230, 35)
 		hud.get_node("DistanceTitle").add_theme_font_size_override("font_size", 18)
 		_place(coins_label, width - 323, 29, 180, 65)
+		_place(round_coins_label, width - 323, 91, 180, 28)
 		_place(hud.get_node("Pause"), width - 110, 28, 80, 80)
 		_place(stage_label, width / 2 - 180, 151, 360, 48)
 		stage_label.add_theme_stylebox_override("normal", _style(Color(0.05, 0.12, 0.16, 0.83), 13))

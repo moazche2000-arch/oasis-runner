@@ -1,11 +1,11 @@
 extends RefCounted
-## Purchases use only the wallet earned in play. Permanent levels and stock persist.
+## Permanent levels persist; all stored round tools are lost on death.
 
 const UPGRADES := [
-	{"id": "jump", "name": "سيقان زنبركية", "description": "قفزة أعلى للنعامة في كل جولة", "prices": [450, 1000, 1900], "color": "f1c27a"},
-	{"id": "slide", "name": "صحن الزحلقة", "description": "انزلاقة أغرب وأطول تحت العقبات", "prices": [400, 900, 1700], "color": "a6dfd0"},
-	{"id": "magnet", "name": "ريش مغناطيسي", "description": "ثلاث ثوانٍ إضافية للمغناطيس بكل مستوى", "prices": [550, 1150, 2100], "color": "eeb6d0"},
-	{"id": "fortune", "name": "نعامة محظوظة", "description": "عملات إضافية أثناء جمع العملات", "prices": [800, 1600, 2800], "color": "e9cf84"},
+	{"id": "jump", "name": "سيقان زنبركية", "description": "قفزة أعلى للنعامة في كل جولة", "prices": [1500, 4000, 8000], "color": "f1c27a"},
+	{"id": "slide", "name": "صحن الزحلقة", "description": "انزلاقة أغرب وأطول تحت العقبات", "prices": [1200, 3500, 7000], "color": "a6dfd0"},
+	{"id": "magnet", "name": "ريش مغناطيسي", "description": "ثلاث ثوانٍ إضافية للمغناطيس بكل مستوى", "prices": [1800, 4500, 9000], "color": "eeb6d0"},
+	{"id": "fortune", "name": "نعامة محظوظة", "description": "عملات إضافية أثناء جمع العملات", "prices": [2400, 6000, 12000], "color": "e9cf84"},
 ]
 const TOOLS := [
 	{"id": "shield", "name": "خوذة البيضة", "description": "اضغط أيقونتها وقت الحاجة لصدمة واحدة", "price": 250, "color": "a6dfd0"},
@@ -52,6 +52,9 @@ func consume_tool(kind: String) -> bool:
 	if not stock.has(kind) or stock[kind] <= 0: return false
 	stock[kind] -= 1
 	return true
+
+func lose_round_tools() -> void:
+	for kind in stock: stock[kind] = 0
 
 func jump_impulse() -> float:
 	return 10.8 + levels.jump * 0.55

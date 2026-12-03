@@ -6,8 +6,12 @@ func _initialize() -> void:
 	var shop := Shop.new()
 	var wallet := 100000
 	assert(shop.capacity() == 1 and shop.stock_total() == 0)
-	assert(shop.price("jump") == 450 and shop.price("slide") == 400 and shop.price("magnet") == 550 and shop.price("fortune") == 800, "Upgrades must cost ten times the original prices")
+	assert(shop.price("jump") == 1500 and shop.price("slide") == 1200 and shop.price("magnet") == 1800 and shop.price("fortune") == 2400)
 	assert(shop.price("shield") == 250 and shop.price("magnet_pack") == 200 and shop.price("boost") == 300)
+	for upgrade in Shop.UPGRADES + [Shop.BAG]:
+		for cost in upgrade.prices:
+			for tool in Shop.TOOLS:
+				assert(cost > tool.price, "Every permanent tier must cost more than a round tool")
 	var before := shop.data()
 	assert(not shop.purchase("jump", 0).ok)
 	assert(shop.data() == before, "An unaffordable purchase changed the inventory")
@@ -52,6 +56,11 @@ func _initialize() -> void:
 	assert(restored.stock.shield == 1 and restored.stock.boost == 1, "Using one tool consumed other types")
 	assert(restored.consume_tool("shield") and not restored.consume_tool("shield"))
 	assert(restored.stock_total() == 3)
+	var permanent_levels := restored.levels.duplicate()
+	restored.lose_round_tools()
+	assert(restored.stock_total() == 0 and restored.levels == permanent_levels)
+	restored.lose_round_tools()
+	assert(restored.stock_total() == 0 and restored.levels == permanent_levels, "Repeated death changed owned upgrades")
 	restored.load_data({"levels": {"jump": -4, "slide": 88, "magnet": "invalid"}, "stock": {"boost": 99, "shield": -1}})
 	assert(restored.levels.jump == 0 and restored.levels.slide == 3 and restored.levels.magnet == 0)
 	assert(restored.stock.boost == 5 and restored.stock.shield == 0)
@@ -62,6 +71,6 @@ func _initialize() -> void:
 	assert(legacy.levels.jump == 2)
 	var migrated := Shop.new()
 	migrated.load_data({})
-	assert(migrated.price("jump") == 450 and migrated.stock.shield == 0)
-	print("SHOP TEST PASS: tenfold prices, shared bag capacity, bag upgrades, manual consumption, save and legacy paid-stock migration.")
+	assert(migrated.price("jump") == 1500 and migrated.stock.shield == 0)
+	print("SHOP TEST PASS: expensive permanent upgrades, shared bag capacity, manual tools, death loss, permanent retention, save migration.")
 	quit()
