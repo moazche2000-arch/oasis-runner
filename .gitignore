@@ -1,0 +1,9 @@
+.godot/
+build/
+test-output/
+*.keystore
+*.jks
+*.dpapi
+*.pem
+*signing*.json
+*.tmp
