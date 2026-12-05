@@ -12,8 +12,8 @@ static func mat(color: String, glow: bool = false, alpha: float = 1.0) -> Standa
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color(color)
 	m.albedo_color.a = alpha
-	m.roughness = 0.88
-	m.metallic_specular = 0.25
+	m.roughness = 0.94
+	m.metallic_specular = 0.12
 	if glow:
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	if alpha < 1.0:
@@ -35,8 +35,8 @@ static func _soften_node(node: Node, seen: Dictionary) -> void:
 		for material in surfaces:
 			if material is StandardMaterial3D and not seen.has(material.get_instance_id()):
 				seen[material.get_instance_id()] = true
-				material.roughness = maxf(material.roughness, 0.85)
-				material.metallic_specular = 0.25
+				material.roughness = maxf(material.roughness, 0.94)
+				material.metallic_specular = 0.12
 	for child in node.get_children(): _soften_node(child, seen)
 
 static func mesh(parent: Node3D, shape: Mesh, pos: Vector3, material: Material) -> MeshInstance3D:

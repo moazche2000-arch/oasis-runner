@@ -596,11 +596,11 @@ func _process(delta: float) -> void:
 		toast_time -= delta
 		toast_label.modulate.a = minf(1, toast_time * 3)
 		if toast_time <= 0: toast_label.hide()
-	if game and hud.visible:
+	if game and hud.visible and not mobile_ui:
 		queue_redraw()
 
 func _draw() -> void:
-	if not game or not hud or not hud.visible or game.mode != game.Mode.RUNNING: return
+	if mobile_ui or not game or not hud or not hud.visible or game.mode != game.Mode.RUNNING: return
 	var intensity: float = clampf((game.speed - 24) / 22.0, 0, 0.6)
 	if intensity <= 0: return
 	var center := size * Vector2(0.5, 0.43)

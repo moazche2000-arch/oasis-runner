@@ -60,7 +60,7 @@ func _apply_soft_rendering(city: Node3D) -> void:
 	get_viewport().msaa_3d = Viewport.MSAA_2X if mobile_profile else Viewport.MSAA_4X
 	get_viewport().scaling_3d_scale = 0.85 if mobile_profile else 1.0
 	var env := environment.environment
-	env.ambient_light_energy = 0.48
+	env.ambient_light_energy = 0.60
 	env.ambient_light_color = Color("d8e0df")
 	env.fog_light_color = Color("c6b1a0")
 	env.fog_light_energy = 0.60
@@ -76,11 +76,11 @@ func _apply_soft_rendering(city: Node3D) -> void:
 	for child in city.get_children():
 		if child is DirectionalLight3D:
 			if child.light_energy > 0.5:
-				child.light_energy = 0.88
+				child.light_energy = 0.72
 				child.light_color = Color("ffe1ba")
 				child.shadow_opacity = 0.42
 			else:
-				child.light_energy = 0.27
+				child.light_energy = 0.24
 				child.light_color = Color("c1d8dc")
 	Art.soften_materials(city)
 
@@ -207,8 +207,8 @@ func _building(parent: Node3D, pos: Vector3, h: float, index: int) -> void:
 	var colors := ["baaa8e", "bd957e", "aeb3a0", "c69e7b", "a88c7c"]
 	var w := rng.randf_range(4.5, 6.5)
 	var d := rng.randf_range(6, 10)
-	Art.rounded_box(b, Vector3(0, h / 2, 0), Vector3(w, h, d), colors[index % colors.size()], 0.32)
-	Art.rounded_box(b, Vector3(0, h - 0.08, 0), Vector3(w + 0.20, 0.35, d + 0.20), "d6c29e", 0.13)
+	Art.rounded_box(b, Vector3(0, h / 2, 0), Vector3(w, h, d), colors[index % colors.size()], 0.50)
+	Art.rounded_box(b, Vector3(0, h - 0.08, 0), Vector3(w + 0.20, 0.35, d + 0.20), "d6c29e", 0.17)
 	if index % 3 != 1:
 		Art.cylinder(b, Vector3(0, h + 0.16, 0), w * 0.40, 0.38, "ccb38d")
 		Art.ellipsoid(b, Vector3(0, h + 0.22, 0), Vector3(w * 0.83, w * 0.65, w * 0.83), "709a8b" if index % 2 == 0 else "cbb18b")
@@ -264,9 +264,16 @@ func _batch_chunk(chunk: Node3D) -> void:
 	var groups := {}
 	for instance in source:
 		var material := instance.material_override
-		var key := str(material.get_instance_id()) + ":" + str(instance.cast_shadow)
+		# Opaque city colors live in vertices, so walls/windows share a draw.
+		var painted: bool = material is StandardMaterial3D and material.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED
+		var key := ("paint:" + str(material.shading_mode) if painted else str(material.get_instance_id())) + ":" + str(instance.cast_shadow)
 		if not groups.has(key):
-			groups[key] = {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray(), "i": PackedInt32Array(), "material": material, "cast": instance.cast_shadow}
+			var shared: Material = material
+			if painted:
+				shared = StandardMaterial3D.new()
+				shared.vertex_color_use_as_albedo = true
+				shared.shading_mode = material.shading_mode
+			groups[key] = {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray(), "i": PackedInt32Array(), "material": shared, "cast": instance.cast_shadow}
 		var group: Dictionary = groups[key]
 		var vertices: PackedVector3Array = group.v
 		var normals: PackedVector3Array = group.n
@@ -275,6 +282,10 @@ func _batch_chunk(chunk: Node3D) -> void:
 		var transform_local := chunk.global_transform.affine_inverse() * instance.global_transform
 		var normal_basis := transform_local.basis.inverse().transposed()
 		var side := signf(transform_local.origin.x) if absf(transform_local.origin.x) > 5.5 else 0.0
+		var paint: Color = material.albedo_color if painted else Color.WHITE
+		var role := 1 if material.albedo_color.is_equal_approx(Color("53646b")) else (2 if material.albedo_color.is_equal_approx(Color("c8ac87")) else 0)
+		# Alpha is metadata; the opaque shader decodes side and road/sand role.
+		paint.a = (side + 1.0 + 3.0 * role) / 8.0 if painted else 1.0
 		for surface in instance.mesh.get_surface_count():
 			var arrays := instance.mesh.surface_get_arrays(surface)
 			var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
@@ -283,7 +294,7 @@ func _batch_chunk(chunk: Node3D) -> void:
 			for i in points.size():
 				vertices.append(transform_local * points[i])
 				normals.append((normal_basis * surface_normals[i]).normalized() if i < surface_normals.size() else Vector3.UP)
-				colors.append(Color(side * 0.5 + 0.5, 1, 1))
+				colors.append(paint)
 			if arrays[Mesh.ARRAY_INDEX] != null and arrays[Mesh.ARRAY_INDEX].size() > 0:
 				for index in arrays[Mesh.ARRAY_INDEX]: indices.append(offset + index)
 			else:
@@ -301,8 +312,11 @@ func _batch_chunk(chunk: Node3D) -> void:
 		arrays[Mesh.ARRAY_NORMAL] = group.n
 		arrays[Mesh.ARRAY_COLOR] = group.c
 		arrays[Mesh.ARRAY_INDEX] = group.i
-		var merged := ArrayMesh.new()
-		merged.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var importer := ImporterMesh.new()
+		importer.add_surface(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		# Offline simplification: retain the rounded near model, cheaper distant LODs.
+		importer.generate_lods(60.0, 0.0, [])
+		var merged := importer.get_mesh()
 		var instance := Art.mesh(chunk, merged, Vector3.ZERO, group.material)
 		instance.cast_shadow = group.cast
 
@@ -326,27 +340,32 @@ func advance(amount: float) -> void:
 		if weight <= 0:
 			fork_visual = false
 			fork_root.hide()
-	theme_tint = theme_tint.lerp(target_tint, minf(1, amount * 0.035))
-	RenderingServer.global_shader_parameter_set("oasis_tint", theme_tint)
+	if not theme_tint.is_equal_approx(target_tint):
+		theme_tint = theme_tint.lerp(target_tint, minf(1, amount * 0.035))
+		RenderingServer.global_shader_parameter_set("oasis_tint", theme_tint)
 	var env := environment.environment
-	env.fog_light_color = env.fog_light_color.lerp(target_fog, minf(1, amount * 0.035))
+	if not env.fog_light_color.is_equal_approx(target_fog):
+		env.fog_light_color = env.fog_light_color.lerp(target_fog, minf(1, amount * 0.035))
 	var sky := env.sky.sky_material as ProceduralSkyMaterial
-	if sky:
+	if sky and not sky.sky_horizon_color.is_equal_approx(target_fog.lightened(0.12)):
 		sky.sky_horizon_color = sky.sky_horizon_color.lerp(target_fog.lightened(0.12), minf(1, amount * 0.035))
+	var wrapped: Array[Node3D] = []
 	for c in segments:
 		c.position.z += amount
 		if c.position.z > 36:
 			c.position.z -= LENGTH * COUNT
+			wrapped.append(c)
 		c.visible = c.position.z >= -200
 	for sign in signs:
 		var base: Vector3 = sign.get_meta("track_base")
 		var p: Vector3 = sign.get_parent().to_global(base)
 		var scenery_side := signf(p.x) if absf(p.x) > 5.5 else 0.0
-		if scenery_side * TrackVisual.fork_side < -0.5:
+		if TrackVisual.fork_weight > 0.0001 and scenery_side * TrackVisual.fork_side < -0.5:
 			p.x -= 2 * TrackVisual.fork_side * TrackVisual.fork_weight * TrackVisual.branch_shape(TrackVisual.fork_z - p.z)
 		p.x += TrackVisual.offset_at(p.z)
 		p.y += TrackVisual.height_at(p.z)
 		sign.global_position = p
+	for c in wrapped: c.reset_physics_interpolation()
 
 func _collect_signs(node: Node) -> void:
 	if node is Label3D:
@@ -473,6 +492,7 @@ func begin_fork(z: float, options: Dictionary) -> void:
 	fork_target_side = -1
 	fork_root.position.z = z
 	fork_root.show()
+	fork_root.reset_physics_interpolation()
 	TrackVisual.set_fork(z, -1, 1)
 
 func preview_choice(_side: int) -> void:
@@ -510,4 +530,5 @@ func set_camera(delta: float, speed: float, player_x: float, menu: bool = false)
 		camera.position = camera.position.lerp(dest, blend)
 		camera_aim = camera_aim.lerp(target, blend)
 	camera.look_at(camera_aim, Vector3.UP)
-	camera.fov = lerpf(camera.fov, base_fov + maxf(0, speed - 17) * 0.25, 0.04)
+	camera.fov = lerpf(camera.fov, base_fov + maxf(0, speed - 17) * 0.25, 1.0 if delta <= 0 else 1.0 - exp(-delta * 2.45))
+	if delta <= 0: camera.reset_physics_interpolation()

@@ -170,6 +170,7 @@ func reset() -> void:
 	right_wing.rotation = Vector3.ZERO
 	bubble.hide()
 	saucer.hide()
+	reset_physics_interpolation()
 
 func switch_lane(direction: int) -> bool:
 	var next := clampi(lane + direction, 0, 2)

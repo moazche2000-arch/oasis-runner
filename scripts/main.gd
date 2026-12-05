@@ -1,7 +1,6 @@
 extends Node3D
 
 const World = preload("res://scripts/world.gd")
-const Hunter = preload("res://scripts/hunter.gd")
 const Runner = preload("res://scripts/runner.gd")
 const Pickup = preload("res://scripts/pickup.gd")
 const Interface = preload("res://scripts/interface.gd")
@@ -22,12 +21,13 @@ const FORK_MAX_INTERVAL := 3800.0
 var mode := Mode.MENU
 var world: Node3D
 var runner: Node3D
-var hunter: Node3D
 var ui: Control
 var audio: Node
 var entities: Array[Node3D] = []
 var entity_pool := {}
 var entities_created := 0
+var allocated_by_kind := {}
+var warm_index := 0
 var hud_elapsed := 0.0
 var mobile_profile := OS.has_feature("mobile") or "--mobile-preview" in OS.get_cmdline_user_args()
 var sparks: Array[Dictionary] = []
@@ -75,14 +75,13 @@ var flash: ColorRect
 var startup_ready := false
 
 func _ready() -> void:
+	get_tree().physics_interpolation = true
 	rng.randomize()
 	route_rng.randomize()
 	world = World.new()
 	add_child(world)
 	runner = Runner.new()
 	add_child(runner)
-	hunter = Hunter.new()
-	add_child(hunter)
 	audio = Sound.new()
 	add_child(audio)
 	_load_data()
@@ -116,7 +115,6 @@ func _ready() -> void:
 		_smoke_test.call_deferred()
 
 func _build_menu_scene() -> void:
-	hunter.hide()
 	_clear_entities()
 	_add_entity("train", 0, -33)
 	_add_entity("barrier", 2, -26)
@@ -130,6 +128,8 @@ func _build_menu_scene() -> void:
 func _add_entity(kind: String, lane: int, z: float) -> Node3D:
 	var item: Node3D = entity_pool[kind].pop_back() if entity_pool.has(kind) and not entity_pool[kind].is_empty() else _new_entity(kind)
 	item.setup(kind, lane, z)
+	item.force_update_transform()
+	item.reset_physics_interpolation()
 	item.visible = z >= Runner.Z - VISIBLE_TRACK_AHEAD
 	entities.append(item)
 	return item
@@ -138,7 +138,20 @@ func _new_entity(kind: String) -> Node3D:
 	var item := Pickup.new()
 	add_child(item)
 	entities_created += 1
+	allocated_by_kind[kind] = int(allocated_by_kind.get(kind, 0)) + 1
 	return item
+
+func _warm_pool() -> void:
+	# One small allocation per idle/countdown frame, never a large burst in play.
+	if warm_index >= Pickup.KINDS.size(): return
+	var kind: String = Pickup.KINDS[warm_index]
+	var target := 56 if kind == "coin" else (3 if kind in Pickup.OBSTACLES else 2)
+	if int(allocated_by_kind.get(kind, 0)) >= target:
+		warm_index += 1
+		return
+	var item := _new_entity(kind)
+	item.setup(kind, 1, -250)
+	_recycle_entity(item)
 
 func _recycle_entity(item: Node3D) -> void:
 	item.hide()
@@ -157,7 +170,6 @@ func _clear_entities() -> void:
 func start_run() -> void:
 	_clear_entities()
 	runner.reset()
-	hunter.reset()
 	_apply_upgrades()
 	distance = 0
 	run_seconds = 0
@@ -313,6 +325,7 @@ func _choose_route(side: int) -> void:
 
 func _physics_process(delta: float) -> void:
 	if not startup_ready: return
+	if mode in [Mode.MENU, Mode.COUNTDOWN]: _warm_pool()
 	if mode not in [Mode.PAUSED, Mode.FORK_CHOICE]: elapsed += delta
 	flash.color.a = maxf(0, flash.color.a - delta * 1.9)
 	match mode:
@@ -322,9 +335,11 @@ func _physics_process(delta: float) -> void:
 			world.set_camera(delta, 0, 0, true)
 			for e in entities:
 				e.position.z += delta * 3.6
-				if e.position.z > 19: e.position.z -= 135
+				var wrapped: bool = e.position.z > 19
+				if wrapped: e.position.z -= 135
 				e.visible = e.position.z >= Runner.Z - VISIBLE_TRACK_AHEAD
 				e.animate(delta, elapsed)
+				if wrapped: e.reset_physics_interpolation()
 		Mode.COUNTDOWN:
 			world.set_camera(delta, speed, runner.position.x)
 			countdown -= delta
@@ -372,7 +387,6 @@ func _tick_run(delta: float) -> void:
 	var heading := -atan(World.TrackVisual.offset_at(-18) / 22.0)
 	runner.rotation.y = lerp_angle(runner.rotation.y, heading, minf(1, delta * 5))
 	world.set_camera(delta, speed, runner.position.x)
-	hunter.tick(delta, speed, runner, world.camera)
 	next_row_z += amount
 	_spawn_ahead()
 	for e in entities:

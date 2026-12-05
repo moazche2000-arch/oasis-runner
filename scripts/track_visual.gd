@@ -32,6 +32,7 @@ static func surface_slope(z: float) -> float:
 	return (surface_height(z + 0.05) - surface_height(z - 0.05)) / 0.1
 
 static func offset_at(z: float) -> float:
+	if fork_weight <= 0.0001: return 0.0
 	return fork_side * fork_weight * (branch_shape(fork_z - z) - branch_shape(fork_z - 4.0))
 
 static func set_fork(z: float, side: float, weight: float) -> void:
@@ -50,6 +51,7 @@ static func apply(root: Node, split_scenery: bool = true) -> void:
 				var material := ShaderMaterial.new()
 				material.shader = SHADER
 				material.set_shader_parameter("base_color", source.albedo_color)
+				material.set_shader_parameter("vertex_painted", source.vertex_color_use_as_albedo)
 				material.set_shader_parameter("glowing", source.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED)
 				material.set_shader_parameter("split_scenery", split_scenery)
 				material.set_shader_parameter("road_surface", source.albedo_color.is_equal_approx(Color("53646b")))
@@ -57,5 +59,8 @@ static func apply(root: Node, split_scenery: bool = true) -> void:
 				materials[key] = material
 			root.set_surface_override_material(surface, materials[key])
 		root.material_override = null
-		root.extra_cull_margin = 140
+		# Curvature moves Y and bounded forks move X; Z bounds stay exact.
+		var bounds: AABB = root.mesh.get_aabb()
+		root.custom_aabb = AABB(bounds.position - Vector3(26, 50, 0), bounds.size + Vector3(52, 50, 0))
+		root.extra_cull_margin = 0
 	for child in root.get_children(): apply(child, split_scenery)
