@@ -1,6 +1,7 @@
 extends Node3D
 
 const World = preload("res://scripts/world.gd")
+const Hunter = preload("res://scripts/hunter.gd")
 const Runner = preload("res://scripts/runner.gd")
 const Pickup = preload("res://scripts/pickup.gd")
 const Interface = preload("res://scripts/interface.gd")
@@ -21,6 +22,7 @@ const FORK_MAX_INTERVAL := 3800.0
 var mode := Mode.MENU
 var world: Node3D
 var runner: Node3D
+var hunter: Node3D
 var ui: Control
 var audio: Node
 var entities: Array[Node3D] = []
@@ -43,6 +45,11 @@ var coins := 0
 var speed := 17.0
 var stage := 1
 var avoided := 0
+var maneuver_serial := 0
+var jump_serial := 0
+var slide_serial := 0
+var credited_jump := 0
+var credited_slide := 0
 var best_distance := 0
 var bank := 0
 var shop := Shop.new()
@@ -74,6 +81,8 @@ func _ready() -> void:
 	add_child(world)
 	runner = Runner.new()
 	add_child(runner)
+	hunter = Hunter.new()
+	add_child(hunter)
 	audio = Sound.new()
 	add_child(audio)
 	_load_data()
@@ -107,6 +116,7 @@ func _ready() -> void:
 		_smoke_test.call_deferred()
 
 func _build_menu_scene() -> void:
+	hunter.hide()
 	_clear_entities()
 	_add_entity("train", 0, -33)
 	_add_entity("barrier", 2, -26)
@@ -147,6 +157,7 @@ func _clear_entities() -> void:
 func start_run() -> void:
 	_clear_entities()
 	runner.reset()
+	hunter.reset()
 	_apply_upgrades()
 	distance = 0
 	run_seconds = 0
@@ -162,6 +173,11 @@ func start_run() -> void:
 	collected_tokens = 0
 	run_banked = false
 	avoided = 0
+	maneuver_serial = 0
+	jump_serial = 0
+	slide_serial = 0
+	credited_jump = 0
+	credited_slide = 0
 	stage = 1
 	speed = 17.0
 	powers = {"shield": 0.0, "magnet": 0.0, "boost": 0.0}
@@ -356,6 +372,7 @@ func _tick_run(delta: float) -> void:
 	var heading := -atan(World.TrackVisual.offset_at(-18) / 22.0)
 	runner.rotation.y = lerp_angle(runner.rotation.y, heading, minf(1, delta * 5))
 	world.set_camera(delta, speed, runner.position.x)
+	hunter.tick(delta, speed, runner, world.camera)
 	next_row_z += amount
 	_spawn_ahead()
 	for e in entities:
@@ -415,6 +432,7 @@ func _tick_obstacle(e: Node3D) -> void:
 	var in_depth: bool = absf(dz) < e.half_length + 0.34
 	var in_lane: bool = absf(e.position.x - runner.position.x) < (1.65 if not e.required_action.is_empty() else 1.18)
 	if in_depth and in_lane and e.hits(runner.height, runner.slide_left > 0):
+		e.invalid_clearance = true
 		if runner.invulnerable > 0: return
 		if powers.boost > 0 or powers.shield > 0:
 			if powers.boost <= 0: powers.shield = 0
@@ -428,10 +446,27 @@ func _tick_obstacle(e: Node3D) -> void:
 			return
 		_end_run()
 		return
+	if in_lane and absf(dz) < 0.55 and not e.invalid_clearance and e.clearance_action.is_empty():
+		if e.kind in ["barrier", "barrels", "boulder"] and jump_serial > 0 and not e.hits(runner.height, false):
+			e.clearance_action = "jump"
+			e.clearance_serial = jump_serial
+		elif e.kind in ["gate", "canopy"] and slide_serial > 0 and runner.slide_left > 0 and not e.hits(runner.height, true):
+			e.clearance_action = "slide"
+			e.clearance_serial = slide_serial
 	if not e.passed and dz > e.half_length + 0.5:
 		e.passed = true
+		_credit_clearance(e)
 		avoided += 1
 		_challenge_event("avoided")
+
+func _credit_clearance(e: Node3D) -> void:
+	if e.invalid_clearance: return
+	if e.clearance_action == "jump" and e.clearance_serial > credited_jump:
+		credited_jump = e.clearance_serial
+		_challenge_event("jumps")
+	elif e.clearance_action == "slide" and e.clearance_serial > credited_slide:
+		credited_slide = e.clearance_serial
+		_challenge_event("slides")
 
 func _challenge_event(event: String, amount: float = 1.0) -> void:
 	if mode != Mode.RUNNING: return
@@ -530,8 +565,10 @@ func action(which: String) -> void:
 		"jump": performed = runner.jump()
 		"slide": performed = runner.slide()
 	if performed:
-		if which == "jump": _challenge_event("jumps")
-		elif which == "slide": _challenge_event("slides")
+		if which in ["jump", "slide"]:
+			maneuver_serial += 1
+			if which == "jump": jump_serial = maneuver_serial
+			else: slide_serial = maneuver_serial
 		audio.play("move" if which in ["left", "right"] else which)
 
 func _input(event: InputEvent) -> void:
@@ -590,7 +627,9 @@ func _swipe(v: Vector2) -> void:
 	else: action("slide" if v.y > 0 else "jump")
 
 func toggle_sound() -> void:
-	audio.muted = not audio.muted
+	var enable: bool = audio.muted or not audio.effects_enabled
+	audio.muted = not enable
+	audio.effects_enabled = enable
 	audio.apply()
 	ui.refresh_audio()
 	save_data()
@@ -655,7 +694,6 @@ func _load_data() -> void:
 	challenges.load_data(raw.get("challenges", {}))
 	_apply_upgrades()
 	audio.muted = bool(raw.get("muted", false))
-	audio.music_enabled = bool(raw.get("music", true))
 	audio.effects_enabled = bool(raw.get("effects", true))
 	audio.apply()
 
@@ -663,8 +701,8 @@ func save_data() -> void:
 	var temporary := save_path + ".tmp"
 	var f := FileAccess.open(temporary, FileAccess.WRITE)
 	if f == null: return
-	f.store_string(JSON.stringify({"version": 4, "best": best_distance, "bank": bank, "shop": shop.data(), "challenges": challenges.data(),
-		"muted": audio.muted, "music": audio.music_enabled, "effects": audio.effects_enabled}))
+	f.store_string(JSON.stringify({"version": 5, "best": best_distance, "bank": bank, "shop": shop.data(), "challenges": challenges.data(),
+		"muted": audio.muted, "effects": audio.effects_enabled}))
 	f.flush()
 	var valid := f.get_error() == OK
 	f.close()

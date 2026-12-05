@@ -31,7 +31,6 @@ func _bake() -> void:
 	root.add_child(sound)
 	for key in sound.effects:
 		assert(sound.effects[key].save_to_wav("res://assets/baked/" + key + ".wav") == OK)
-	assert(sound.music.stream.save_to_wav("res://assets/baked/music.wav") == OK)
 	sound.shutdown()
 	print("AUDIO BAKED: startup uses pre-generated WAV files.")
 	city.queue_free()

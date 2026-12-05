@@ -12,6 +12,9 @@ var lane := 1
 var used := false
 var required_action := ""
 var passed := false
+var clearance_action := ""
+var clearance_serial := 0
+var invalid_clearance := false
 var half_length := 0.4
 var spin: Node3D
 var phase := 0.0
@@ -25,6 +28,9 @@ func setup(type: String, track: int, z: float) -> void:
 	used = false
 	required_action = ""
 	passed = false
+	clearance_action = ""
+	clearance_serial = 0
+	invalid_clearance = false
 	half_length = {"barrier": 0.55, "gate": 0.7, "train": 4.0, "boulder": 0.85, "barrels": 0.6, "canopy": 1.0, "cart": 1.6}.get(kind, 0.4)
 	base_height = 1.5 if kind in ["shield", "magnet", "boost"] else 1.15
 	if not bake_mode:
@@ -33,6 +39,12 @@ func setup(type: String, track: int, z: float) -> void:
 			appearance = appearances[kind].instantiate()
 			add_child(appearance)
 			spin = appearance.get_node_or_null("Spin")
+			Art.soften_materials(appearance)
+			if is_obstacle():
+				var contact := Art.cylinder(appearance, Vector3(0, 0.012, 0), 1.12, 0.006, "302b25")
+				contact.material_override = Art.mat("302b25", false, 0.15)
+				contact.scale.z = maxf(0.7, half_length)
+				contact.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if spin:
 			spin.rotation = Vector3.ZERO
 			spin.position.y = base_height

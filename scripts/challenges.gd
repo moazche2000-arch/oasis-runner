@@ -15,7 +15,7 @@ func reward() -> int:
 	return 20 + mini(completed, 10000) * 10
 
 func description() -> String:
-	var verbs := {"coins": "اجمع %s عملة", "distance": "اركض %s متر", "avoided": "تجاوز %s عقبات", "jumps": "اقفز %s مرات", "slides": "انزلق %s مرات"}
+	var verbs := {"coins": "اجمع %s عملة", "distance": "اركض %s متر", "avoided": "تجاوز %s عقبات", "jumps": "تجاوز %s حواجز بالقفز", "slides": "تجاوز %s بوابات بالانزلاق"}
 	return "التحدي %s: " % (completed + 1) + (verbs[kind()] % target()) + " · المكافأة %s" % reward()
 
 func advance(event: String, amount: float = 1.0) -> int:

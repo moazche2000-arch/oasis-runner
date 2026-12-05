@@ -52,6 +52,8 @@ static func apply(root: Node, split_scenery: bool = true) -> void:
 				material.set_shader_parameter("base_color", source.albedo_color)
 				material.set_shader_parameter("glowing", source.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED)
 				material.set_shader_parameter("split_scenery", split_scenery)
+				material.set_shader_parameter("road_surface", source.albedo_color.is_equal_approx(Color("53646b")))
+				material.set_shader_parameter("sand_surface", source.albedo_color.is_equal_approx(Color("c8ac87")))
 				materials[key] = material
 			root.set_surface_override_material(surface, materials[key])
 		root.material_override = null

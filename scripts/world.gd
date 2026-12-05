@@ -60,27 +60,27 @@ func _apply_soft_rendering(city: Node3D) -> void:
 	get_viewport().msaa_3d = Viewport.MSAA_2X if mobile_profile else Viewport.MSAA_4X
 	get_viewport().scaling_3d_scale = 0.85 if mobile_profile else 1.0
 	var env := environment.environment
-	env.ambient_light_energy = 0.55
+	env.ambient_light_energy = 0.48
 	env.ambient_light_color = Color("d8e0df")
 	env.fog_light_color = Color("c6b1a0")
 	env.fog_light_energy = 0.60
-	env.fog_density = 0.0045
+	env.fog_density = 0.0038
 	env.fog_sky_affect = 0.25
 	var sky_material := env.sky.sky_material as ProceduralSkyMaterial
 	if sky_material:
-		sky_material.sky_top_color = Color("718b9b")
-		sky_material.sky_horizon_color = Color("e8bb9e")
+		sky_material.sky_top_color = Color("6d879b")
+		sky_material.sky_horizon_color = Color("e8bf96")
 		sky_material.ground_bottom_color = Color("c3a276")
 		sky_material.ground_horizon_color = Color("d8bc96")
 		sky_material.sky_curve = 0.28
 	for child in city.get_children():
 		if child is DirectionalLight3D:
 			if child.light_energy > 0.5:
-				child.light_energy = 0.78
+				child.light_energy = 0.88
 				child.light_color = Color("ffe1ba")
 				child.shadow_opacity = 0.42
 			else:
-				child.light_energy = 0.23
+				child.light_energy = 0.27
 				child.light_color = Color("c1d8dc")
 	Art.soften_materials(city)
 

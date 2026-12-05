@@ -382,7 +382,7 @@ func show_pause() -> void:
 	_clear_modal("pause", 620 if mobile_ui else 545)
 	_modal_title("خذ نفسًا", "استراحة", "الواحة تنتظرك.")
 	_button(modal, "كمّل الركض", Rect2(42, 218, 506, 80 if mobile_ui else 63), func(): resume_requested.emit(), true)
-	_button(modal, "الصوت والموسيقى", Rect2(42, 316 if mobile_ui else 295, 506, 80 if mobile_ui else 58), show_settings)
+	_button(modal, "المؤثرات الصوتية", Rect2(42, 316 if mobile_ui else 295, 506, 80 if mobile_ui else 58), show_settings)
 	_button(modal, "القائمة الرئيسية", Rect2(42, 414 if mobile_ui else 368, 506, 80 if mobile_ui else 58), func(): home_requested.emit())
 	var hint := _label(modal, "اضغط متابعة وقت ما تكون جاهز", 15, MUTED)
 	if mobile_ui: hint.text = "خذ وقتك، واضغط متابعة وقت ما تكون جاهز"
@@ -424,31 +424,23 @@ func show_fork_choice() -> void:
 	_place(hint, 32, 758, 596, 55)
 
 func show_settings() -> void:
-	_clear_modal("settings", 610 if mobile_ui else 570)
-	_modal_title("على مزاجك", "إعدادات الصوت", "موسيقى ومؤثرات مصمّمة للعبة")
-	var music_check := CheckButton.new()
-	modal.add_child(music_check)
-	music_check.text = "الموسيقى"
-	music_check.add_theme_font_size_override("font_size", 26)
-	music_check.button_pressed = game.audio.music_enabled
-	_place(music_check, 48, 215, 495, 60)
-	music_check.toggled.connect(func(value):
-		game.audio.music_enabled = value
-		game.audio.apply()
-		game.save_data())
+	_clear_modal("settings", 430 if mobile_ui else 480)
+	_modal_title("على مزاجك", "إعدادات الصوت", "المؤثرات الصوتية فقط")
 	var effects_check := CheckButton.new()
 	modal.add_child(effects_check)
 	effects_check.text = "المؤثرات الصوتية"
 	effects_check.add_theme_font_size_override("font_size", 26)
-	effects_check.button_pressed = game.audio.effects_enabled
-	_place(effects_check, 48, 290, 495, 60)
+	effects_check.button_pressed = game.audio.effects_enabled and not game.audio.muted
+	_place(effects_check, 48, 215, 495, 60)
 	effects_check.toggled.connect(func(value):
 		game.audio.effects_enabled = value
+		game.audio.muted = not value
 		game.audio.apply()
+		refresh_audio()
 		game.save_data())
 	if not mobile_ui:
-		_button(modal, "ملء الشاشة   ⛶", Rect2(42, 379, 506, 57), func(): fullscreen_requested.emit())
-	_button(modal, "رجوع", Rect2(42, 423 if mobile_ui else 453, 506, 80 if mobile_ui else 57), show_pause, true)
+		_button(modal, "ملء الشاشة   ⛶", Rect2(42, 315, 506, 57), func(): fullscreen_requested.emit())
+	_button(modal, "رجوع", Rect2(42, 326 if mobile_ui else 389, 506, 80 if mobile_ui else 57), show_pause, true)
 
 func show_help() -> void:
 	_clear_modal("help", 780 if mobile_ui else 690)
@@ -571,7 +563,7 @@ func close_shop() -> void:
 	else: show_results(int(game.distance), game.coins, game.avoided, game.new_record)
 
 func refresh_audio() -> void:
-	sound_button.text = "الصوت: صامت" if game.audio.muted else "الصوت: يعمل"
+	sound_button.text = "المؤثرات: صامتة" if game.audio.muted or not game.audio.effects_enabled else "المؤثرات: تعمل"
 
 func update_hud(distance: float, coins: int, speed: float, stage: int, powers: Dictionary, mission: String, fraction: float) -> void:
 	_refresh_inventory()

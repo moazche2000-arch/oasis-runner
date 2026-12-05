@@ -26,7 +26,8 @@ func _process(_delta: float) -> bool:
 		var game := current_scene
 		assert(game.world.segments.size() == 14)
 		assert(get_node_count() < 2000, "Runtime generated the full authoring scene")
-		assert(not game.audio.music.stream.resource_path.is_empty(), "Audio was synthesized during boot")
+		assert(game.audio.get_child_count() == 8, "A background music player was created")
+		for effect in game.audio.effects.values(): assert(not effect.resource_path.is_empty(), "Audio was synthesized during boot")
 		assert(frames >= 4, "Loader did not yield frames before loading")
 		print("STARTUP TEST PASS: ", frames, " frames, ", Time.get_ticks_msec() - started, " ms, ", get_node_count(), " nodes")
 		game.audio.shutdown()
