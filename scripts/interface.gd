@@ -430,7 +430,7 @@ func show_help() -> void:
 		desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		_place(desc, 245, 210 + i * 67, 300, 43)
 	var hint := _label(modal, "اسحب للتنقّل، فوق للقفز وتحت للانزلاق.\nقد تُسد المسارات الثلاثة؛ اقفز أو انزلق.
-عند المفترق: يمين لعملات أكثر، يسار لحواجز أقل.", 16, MUTED)
+عند المفترق: اقرأ المزايا، ثم اسحب لاختيار طريقك.", 16, MUTED)
 	if mobile_ui:
 		hint.add_theme_font_size_override("font_size", 21)
 	_place(hint, 43, 487, 506, 100)
@@ -542,7 +542,7 @@ func update_hud(distance: float, coins: int, speed: float, stage: int, powers: D
 	round_coins_label.text = ar("الجولة: %s" % coins)
 	speed_label.text = ar(int(speed * 3.6))
 	var names := ["البداية", "إيقاع المدينة", "خط سريع", "فوق الحدود", "بلا حدود"]
-	var area: String = "سوق الذهب" if game.route == "rich" else ("بحيرة الهدوء" if game.route == "calm" else names[mini(stage - 1, 4)])
+	var area: String = game.Routes.info(game.route).name if game.route != "normal" else names[mini(stage - 1, 4)]
 	stage_label.text = ar("المرحلة %s  ·  %s" % [stage, area])
 	fork_label.text = ar(game.fork_status())
 	fork_label.visible = game.fork_active

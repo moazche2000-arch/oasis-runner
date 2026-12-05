@@ -142,8 +142,9 @@ func update_perspective() -> void:
 	# Created beyond the horizon at zero size; no hard visibility pop at 90 m.
 	var reveal := 1.0 - smoothstep(125.0, 190.0, ahead)
 	appearance.scale = Vector3.ONE * maxf(0.001, reveal)
-	appearance.position = Vector3(TrackVisual.offset_at(position.z), TrackVisual.height_at(position.z), 0)
-	appearance.rotation.x = atan(0.003 * maxf(0, 4.0 - position.z - 10.0))
+	appearance.position = Vector3(TrackVisual.offset_at(position.z), TrackVisual.surface_height(position.z), 0)
+	var yaw := atan(TrackVisual.offset_at(position.z + 0.5) - TrackVisual.offset_at(position.z - 0.5))
+	appearance.rotation = Vector3(-atan(TrackVisual.surface_slope(position.z)), yaw, 0)
 
 func animate(delta: float, time: float) -> void:
 	update_perspective()

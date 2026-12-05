@@ -6,6 +6,7 @@ const Pickup = preload("res://scripts/pickup.gd")
 const Interface = preload("res://scripts/interface.gd")
 const Sound = preload("res://scripts/audio.gd")
 const Shop = preload("res://scripts/shop.gd")
+const Routes = preload("res://scripts/routes.gd")
 const Challenges = preload("res://scripts/challenges.gd")
 enum Mode { MENU, COUNTDOWN, RUNNING, PAUSED, CRASHED, RESULTS }
 const SAVE_PATH := "user://progress.json"
@@ -14,8 +15,9 @@ const POWER_LENGTHS := {"shield": 16.0, "magnet": 11.0, "boost": 6.0}
 const POWER_FIRST_ROW := 12
 const POWER_ROW_INTERVAL := 24
 const VISIBLE_TRACK_AHEAD := 190.0
-const FIRST_FORK := 450.0
-const FORK_INTERVAL := 700.0
+const FIRST_FORK := 2000.0
+const FORK_MIN_INTERVAL := 2600.0
+const FORK_MAX_INTERVAL := 3800.0
 var mode := Mode.MENU
 var world: Node3D
 var runner: Node3D
@@ -35,7 +37,8 @@ var fork_active := false
 var fork_choice := -1
 var fork_number := 0
 var route := "normal"
-var route_variant := 0
+var fork_options := {"left": "calm", "right": "rich"}
+var route_rng := RandomNumberGenerator.new()
 var coins := 0
 var speed := 17.0
 var stage := 1
@@ -66,6 +69,7 @@ var startup_ready := false
 
 func _ready() -> void:
 	rng.randomize()
+	route_rng.randomize()
 	world = World.new()
 	add_child(world)
 	runner = Runner.new()
@@ -151,8 +155,9 @@ func start_run() -> void:
 	fork_choice = -1
 	fork_number = 0
 	route = "normal"
-	route_variant = 0
+	fork_options = {"left": "calm", "right": "rich"}
 	world.reset_route()
+	_apply_upgrades()
 	coins = 0
 	collected_tokens = 0
 	run_banked = false
@@ -232,32 +237,44 @@ func row_spacing(at_speed: float, _level: int, seconds: float = -1.0) -> float:
 	var meters := 28.0 + 8.0 * exp(-t / 90.0)
 	return maxf(meters, at_speed * 0.57) * (1.22 if route == "calm" else 1.0)
 
+func roll_fork_options() -> Dictionary:
+	# Exclude the active route; repeated pairs and the same reward cannot dominate.
+	var pool: Array = Routes.ALL.keys()
+	pool.erase(route)
+	var first := route_rng.randi_range(0, pool.size() - 1)
+	var left: String = pool.pop_at(first)
+	var right: String = pool[route_rng.randi_range(0, pool.size() - 1)]
+	return {"left": left, "right": right}
+
 func fork_status() -> String:
 	if not fork_active: return ""
 	var remaining := ceili(maxf(0, next_fork - distance))
-	return "مفترق بعد %s م · اسحب لاختيار الطريق\nاليمين: عملات مضاعفة  |  اليسار: حواجز أقل\nاختيارك: %s" % [remaining, "سوق الذهب" if fork_choice > 0 else "بحيرة الهدوء"]
+	var selected := Routes.info(fork_options.right if fork_choice > 0 else fork_options.left)
+	return "مفترق بعد %s م · اسحب لاختيار الطريق\nيمين: %s | يسار: %s\nاختيارك: %s" % [remaining, Routes.info(fork_options.right).perk, Routes.info(fork_options.left).perk, selected.name]
 
 func _tick_fork() -> void:
 	if not fork_active and distance >= next_fork - 105:
 		fork_active = true
 		fork_choice = -1
-		world.begin_fork(Runner.Z - (next_fork - distance), fork_number)
+		fork_options = roll_fork_options()
+		world.begin_fork(Runner.Z - (next_fork - distance), fork_options)
 		audio.play("power")
 	if fork_active and distance >= next_fork:
 		_choose_route(fork_choice)
 
 func _choose_route(side: int) -> void:
-	route = "rich" if side > 0 else "calm"
-	route_variant = fork_number % 2
+	route = fork_options.right if side > 0 else fork_options.left
 	fork_number += 1
 	fork_active = false
-	world.choose_route(side, route_variant)
-	# Keep visible actors in place instead of popping a replacement road into view.
+	world.choose_route(side, route)
+	_apply_upgrades()
+	if route == "guardian": powers.shield = maxf(powers.shield, shop.power_duration("shield"))
 	if route == "calm":
 		for item in entities:
 			if item.is_obstacle() and item.position.z < Runner.Z - 50 and item.required_action.is_empty() and item.lane == 1: item.used = true
-	next_fork += FORK_INTERVAL
-	ui.toast("سوق الذهب · قيمة العملات مضاعفة" if side > 0 else "بحيرة الهدوء · عقبات أقل ومسافات أوسع", 4)
+	next_fork += route_rng.randf_range(FORK_MIN_INTERVAL, FORK_MAX_INTERVAL)
+	var selected := Routes.info(route)
+	ui.toast(selected.name + " · " + selected.perk, 4)
 	audio.play("power")
 
 
@@ -350,7 +367,7 @@ func _tick_run(delta: float) -> void:
 func _tick_pickup(e: Node3D, delta: float) -> void:
 	var dx: float = absf(e.position.x - runner.position.x)
 	var dz: float = e.position.z - Runner.Z
-	var magnetic: bool = e.kind == "coin" and powers.magnet > 0 and dz > -15 and dz < 3
+	var magnetic: bool = e.kind == "coin" and (powers.magnet > 0 or route == "magnetic") and dz > -15 and dz < 3
 	if magnetic:
 		e.position.x = move_toward(e.position.x, runner.position.x, delta * 26)
 		e.base_height = move_toward(e.base_height, 1.15 + runner.height, delta * 15)
@@ -399,6 +416,7 @@ func _challenge_event(event: String, amount: float = 1.0) -> void:
 	if mode != Mode.RUNNING: return
 	var reward: int = challenges.advance(event, amount)
 	if reward > 0:
+		if route == "rewards": reward = ceili(reward * 1.5)
 		bank += reward
 		save_data()
 		ui.toast("تحدّي مكتمل! +%s عملة · التحدّي التالي أصعب" % reward, 3)
@@ -434,11 +452,14 @@ func _bank_run() -> void:
 	save_data()
 
 func _apply_upgrades() -> void:
-	runner.jump_impulse = shop.jump_impulse()
-	runner.slide_duration = shop.slide_duration()
+	runner.jump_impulse = shop.jump_impulse() + (0.9 if route == "agile" else 0.0)
+	runner.slide_duration = shop.slide_duration() + (0.20 if route == "agile" else 0.0)
 
 func use_inventory_tool(kind: String) -> void:
 	if mode != Mode.RUNNING or powers.get(kind, 0.0) > 0: return
+	if kind == "magnet" and route == "magnetic":
+		ui.toast("جذب العملات يعمل بالفعل في هذا الطريق", 2)
+		return
 	if not shop.consume_tool(kind): return
 	powers[kind] = shop.power_duration(kind)
 	save_data()

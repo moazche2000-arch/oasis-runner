@@ -1,5 +1,6 @@
 extends Node3D
 
+const Routes = preload("res://scripts/routes.gd")
 const TrackVisual = preload("res://scripts/track_visual.gd")
 const Art = preload("res://scripts/art.gd")
 const BAKED_CITY = preload("res://assets/baked/city.scn")
@@ -7,6 +8,8 @@ const LENGTH := 18.0
 const COUNT := 14
 var segments: Array[Node3D] = []
 var camera: Camera3D
+var camera_aim := Vector3.ZERO
+var fork_signs := {}
 var environment: WorldEnvironment
 var rng := RandomNumberGenerator.new()
 var traveled := 0.0
@@ -20,7 +23,7 @@ var theme_tint := Color.WHITE
 var target_tint := Color.WHITE
 var target_fog := Color("c6b1a0")
 var signs: Array[Label3D] = []
-var water_accents: Array[Node3D] = []
+var garden_accents: Array[Node3D] = []
 var market_accents: Array[Node3D] = []
 var bake_mode := false
 var mobile_profile := OS.has_feature("mobile") or "--mobile-preview" in OS.get_cmdline_user_args()
@@ -30,12 +33,14 @@ func _ready() -> void:
 		build_procedural()
 		return
 	TrackVisual.initialize()
+	TrackVisual.traveled = traveled
 	TrackVisual.set_fork(-10000, -1, 0)
 	var city := BAKED_CITY.instantiate()
 	add_child(city)
 	for i in COUNT:
 		segments.append(city.get_node("Chunk%02d" % i))
 	camera = city.get_node("Camera")
+	camera.far = 700
 	environment = city.get_node("Environment")
 	_apply_soft_rendering(city)
 	_build_route_accents()
@@ -65,8 +70,8 @@ func _apply_soft_rendering(city: Node3D) -> void:
 	if sky_material:
 		sky_material.sky_top_color = Color("718b9b")
 		sky_material.sky_horizon_color = Color("e8bb9e")
-		sky_material.ground_bottom_color = Color("a2b5ba")
-		sky_material.ground_horizon_color = Color("dbb9a5")
+		sky_material.ground_bottom_color = Color("c3a276")
+		sky_material.ground_horizon_color = Color("d8bc96")
 		sky_material.sky_curve = 0.28
 	for child in city.get_children():
 		if child is DirectionalLight3D:
@@ -137,15 +142,35 @@ func _build_sky() -> void:
 	add_child(fill)
 
 func _build_horizon() -> void:
-	var sun := Art.cylinder(self, Vector3(-42, 31, -190), 21, 0.2, "ffb27b")
+	# Layered dune silhouettes meet a warm sand-colored lower sky.
+	var sun := Art.cylinder(self, Vector3(-80, 44, -360), 24, 0.2, "ffdaa2")
 	sun.rotation.x = PI / 2
-	sun.material_override = Art.mat("ffb27b", true)
-	for i in 5:
-		Art.box(self, Vector3(-42, 17 + i * 2.3, -189.7), Vector3(47, 0.2 + (5 - i) * 0.22, 0.3), "cb7c70", true)
-	for i in 15:
-		var x := -170.0 + i * 26
-		Art.ellipsoid(self, Vector3(x, -6, -205 - (i % 3) * 8), Vector3(rng.randf_range(45, 80), rng.randf_range(22, 40), 45), "b18c79" if i % 2 == 0 else "a98376")
-	Art.box(self, Vector3(0, -12, -75), Vector3(450, 1, 420), "997e75")
+	sun.material_override = Art.mat("ffdaa2", true)
+	for layer in 3:
+		var vertices := PackedVector3Array()
+		var normals := PackedVector3Array()
+		var indices := PackedInt32Array()
+		for i in 81:
+			var x := -640.0 + i * 16
+			var ridge := -10.0 + sin(x * 0.011 + layer * 1.8) * 8.0 + sin(x * 0.025 + layer * 2.2) * 3.0 + layer * 4.0
+			var z := -260.0 - layer * 85
+			vertices.append(Vector3(x, ridge, z))
+			vertices.append(Vector3(x, -300, z))
+			normals.append(Vector3.FORWARD)
+			normals.append(Vector3.FORWARD)
+			if i > 0:
+				var n := (i - 1) * 2
+				indices.append_array(PackedInt32Array([n, n + 1, n + 2, n + 2, n + 1, n + 3]))
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = vertices
+		arrays[Mesh.ARRAY_NORMAL] = normals
+		arrays[Mesh.ARRAY_INDEX] = indices
+		var dune := ArrayMesh.new()
+		dune.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var material := Art.mat(["b99a73", "c5aa84", "d3ba97"][layer], true)
+		material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		Art.mesh(self, dune, Vector3.ZERO, material)
 
 func _build_chunk(c: Node3D, index: int) -> void:
 	Art.box(c, Vector3(0, -0.40, 0), Vector3(10.5, 0.8, LENGTH), "273c49")
@@ -290,6 +315,7 @@ func _collect_meshes(parent: Node3D, result: Array[MeshInstance3D]) -> void:
 
 func advance(amount: float) -> void:
 	traveled += amount
+	TrackVisual.traveled = traveled
 	if fork_visual:
 		fork_position += amount
 		fork_side = move_toward(fork_side, fork_target_side, amount * 0.13)
@@ -345,7 +371,7 @@ func _build_fork() -> void:
 		var d := float(i) * 4
 		var x := 2.0 * TrackVisual.branch_shape(d)
 		for edge in [-1.0, 1.0]:
-			vertices.append(Vector3(x + edge * 4.8, 0.12, -d))
+			vertices.append(Vector3(x + edge * 4.8, -0.02, -d))
 			normals.append(Vector3.UP)
 		if i > 0:
 			var a := (i - 1) * 2
@@ -360,19 +386,20 @@ func _build_fork() -> void:
 	Art.mesh(other_arm, road, Vector3.ZERO, Art.mat("53646b"))
 	for edge in [-1.0, 1.0]:
 		var points := PackedVector3Array()
-		for i in range(7, 25):
+		for i in range(16 if edge < 0 else 7, 25):
 			var d := float(i) * 4
 			points.append(Vector3(2.0 * TrackVisual.branch_shape(d) + edge * 4.8, 0.25, -d))
 		Art.tube(other_arm, points, 0.12, "d9c5a1")
-	for i in range(3, 24, 2):
+	for i in range(16, 24, 2):
 		var d := float(i) * 4
-		Art.box(other_arm, Vector3(2 * TrackVisual.branch_shape(d), 0.16, -d), Vector3(0.10, 0.02, 2.6), "d5c0a2")
+		Art.box(other_arm, Vector3(2 * TrackVisual.branch_shape(d), 0.005, -d), Vector3(0.10, 0.02, 2.6), "d5c0a2")
 	_batch_chunk(other_arm)
 	for side in [-1, 1]:
 		Art.capsule(fork_root, Vector3(side * 5.9, 2.6, 1), 0.13, 5.2, "bc9a70")
 		Art.rounded_box(fork_root, Vector3(side * 6.0, 4.25, 1), Vector3(4.1, 1.8, 0.3), "b88544" if side > 0 else "428e94", 0.18)
-		Art.sign_text(fork_root, "سوق الذهب" if side > 0 else "بحيرة الهدوء", Vector3(side * 6.0, 4.5, 1.2), Color("fff1d3"), 44)
-		Art.sign_text(fork_root, "عملات مضاعفة" if side > 0 else "حواجز أقل", Vector3(side * 6.0, 3.93, 1.2), Color("fff1d3"), 30)
+		var title := Art.sign_text(fork_root, "", Vector3(side * 6.0, 4.5, 1.2), Color("fff1d3"), 40)
+		var perk := Art.sign_text(fork_root, "", Vector3(side * 6.0, 3.93, 1.2), Color("fff1d3"), 27)
+		fork_signs["right" if side > 0 else "left"] = [title, perk]
 	TrackVisual.apply(fork_root, false)
 	_collect_signs(fork_root)
 	fork_root.hide()
@@ -382,13 +409,13 @@ func _build_ground() -> void:
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var indices := PackedInt32Array()
-	for z in 37:
-		for x in 17:
-			vertices.append(Vector3((x - 8) * 16.0, -1.0, 40.0 - z * 8.0))
+	for z in 81:
+		for x in 33:
+			vertices.append(Vector3((x - 16) * 24.0, -1.0, 40.0 - z * 8.0))
 			normals.append(Vector3.UP)
 			if z > 0 and x > 0:
-				var a := (z - 1) * 17 + x - 1
-				indices.append_array(PackedInt32Array([a, a + 17, a + 1, a + 1, a + 17, a + 18]))
+				var a := (z - 1) * 33 + x - 1
+				indices.append_array(PackedInt32Array([a, a + 33, a + 1, a + 1, a + 33, a + 34]))
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
@@ -406,8 +433,9 @@ func _build_route_accents() -> void:
 		var water := Node3D.new()
 		chunk.add_child(water)
 		for side in [-1, 1]:
-			Art.ellipsoid(water, Vector3(side * 7.1, -0.42, 0), Vector3(3.2, 0.18, 17.6), "58b4bd")
-		water_accents.append(water)
+			Art.rounded_box(water, Vector3(side * 6.8, 0.0, 0), Vector3(2.0, 0.6, 13.0), "bda17b", 0.2)
+			Art.ellipsoid(water, Vector3(side * 6.8, 0.38, 0), Vector3(1.7, 0.7, 12.0), "7f9563")
+		garden_accents.append(water)
 		_batch_chunk(water)
 		water.hide()
 		if index % 3 != 0: continue
@@ -431,10 +459,14 @@ func reset_route() -> void:
 	theme_tint = Color.WHITE
 	target_fog = Color("c6b1a0")
 	RenderingServer.global_shader_parameter_set("oasis_tint", Color.WHITE)
-	for accent in water_accents: accent.hide()
+	for accent in garden_accents: accent.hide()
 	for accent in market_accents: accent.hide()
 
-func begin_fork(z: float, _number: int) -> void:
+func begin_fork(z: float, options: Dictionary) -> void:
+	for key in ["left", "right"]:
+		var info := Routes.info(options[key])
+		fork_signs[key][0].text = info.name
+		fork_signs[key][1].text = info.perk
 	fork_visual = true
 	fork_position = z
 	fork_side = -1
@@ -443,19 +475,17 @@ func begin_fork(z: float, _number: int) -> void:
 	fork_root.show()
 	TrackVisual.set_fork(z, -1, 1)
 
-func preview_choice(side: int) -> void:
-	fork_target_side = float(side)
+func preview_choice(_side: int) -> void:
+	# Selection changes the UI, not the entire city's bend on every lane swipe.
+	pass
 
-func choose_route(side: int, variant: int) -> void:
+func choose_route(side: int, id: String) -> void:
 	fork_target_side = float(side)
-	for accent in water_accents: accent.visible = side < 0
-	for accent in market_accents: accent.visible = side > 0
-	if side > 0:
-		target_tint = Color("ffd297") if variant == 0 else Color("e3b8ff")
-		target_fog = Color("e4bc86") if variant == 0 else Color("a795c7")
-	else:
-		target_tint = Color("a0e3ed") if variant == 0 else Color("afdfb0")
-		target_fog = Color("90bfc9") if variant == 0 else Color("9dbf99")
+	var info := Routes.info(id)
+	for accent in garden_accents: accent.visible = info.decor == "garden"
+	for accent in market_accents: accent.visible = info.decor == "market"
+	target_tint = Color(info.tint)
+	target_fog = Color(info.fog)
 
 func set_camera(delta: float, speed: float, player_x: float, menu: bool = false) -> void:
 	var dest := Vector3(-4.8, 5.5, 13.5) if menu else Vector3(player_x * 0.14, 5.5, 13)
@@ -474,7 +504,10 @@ func set_camera(delta: float, speed: float, player_x: float, menu: bool = false)
 		target.x += turn
 	if delta <= 0:
 		camera.position = dest
+		camera_aim = target
 	else:
-		camera.position = camera.position.lerp(dest, 1.0 - exp(-delta * 4))
-	camera.look_at(target)
+		var blend := 1.0 - exp(-delta * 3.0)
+		camera.position = camera.position.lerp(dest, blend)
+		camera_aim = camera_aim.lerp(target, blend)
+	camera.look_at(camera_aim, Vector3.UP)
 	camera.fov = lerpf(camera.fov, base_fov + maxf(0, speed - 17) * 0.25, 0.04)

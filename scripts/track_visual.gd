@@ -6,6 +6,7 @@ static var materials := {}
 static var fork_z := -10000.0
 static var fork_side := -1.0
 static var fork_weight := 0.0
+static var traveled := 0.0
 
 static func initialize() -> void:
 	if initialized: return
@@ -15,10 +16,20 @@ static func initialize() -> void:
 
 static func height_at(z: float) -> float:
 	var d := maxf(0, 4.0 - z - 10.0)
-	return -d * d * 0.0015
+	return -d * d * 0.0008
 
 static func branch_shape(d: float) -> float:
-	return pow(maxf(0, d), 1.4) * 0.065
+	var ahead := maxf(0, d)
+	return 8.0 * (1.0 - exp(-ahead * ahead / 4050.0))
+
+static func surface_height(z: float) -> float:
+	# Match the actual 18 m road triangles, not just the analytical curve.
+	var origin := fposmod(27.0 + traveled, 18.0)
+	var low := floorf((z - origin) / 18.0) * 18.0 + origin
+	return lerpf(height_at(low), height_at(low + 18), (z - low) / 18.0) + 0.09
+
+static func surface_slope(z: float) -> float:
+	return (surface_height(z + 0.05) - surface_height(z - 0.05)) / 0.1
 
 static func offset_at(z: float) -> float:
 	return fork_side * fork_weight * (branch_shape(fork_z - z) - branch_shape(fork_z - 4.0))

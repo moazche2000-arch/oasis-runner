@@ -5,18 +5,24 @@ global uniform vec4 oasis_tint;
 uniform vec4 base_color : source_color = vec4(1.0);
 uniform bool glowing = false;
 uniform bool split_scenery = true;
-float branch(float d) { return pow(max(0.0, d), 1.4) * 0.065; }
+float branch(float d) { float a = max(0.0, d); return 8.0 * (1.0 - exp(-a * a / 4050.0)); }
 void vertex() {
+	vec3 original = VERTEX;
 	float d = max(0.0, 4.0 - VERTEX.z - 10.0);
-	VERTEX.y -= d * d * 0.0015;
+	VERTEX.y -= d * d * 0.0008;
 	VERTEX.x += oasis_fork.y * oasis_fork.z * (branch(oasis_fork.x - VERTEX.z) - branch(oasis_fork.x - 4.0));
 	// Leave a corridor for the other branch instead of driving it into buildings.
 	float scenery_side = (COLOR.r - 0.5) * 2.0;
+	// The overhead bridge widens with its posts instead of leaving an open end.
+	if (abs(scenery_side) < 0.5 && original.y > 8.4 && abs(original.x) > 4.0) {
+		scenery_side = sign(original.x);
+	}
 	if (split_scenery && scenery_side * oasis_fork.y < -0.5) {
 		VERTEX.x -= 2.0 * oasis_fork.y * oasis_fork.z * branch(oasis_fork.x - VERTEX.z);
 	}
-	float dx_dz = -oasis_fork.y * oasis_fork.z * 0.091 * pow(max(0.001, oasis_fork.x - VERTEX.z), 0.4);
-	NORMAL = normalize(vec3(NORMAL.x, NORMAL.y, NORMAL.z - dx_dz * NORMAL.x - 0.003 * d * NORMAL.y));
+	float a = max(0.0, oasis_fork.x - VERTEX.z);
+	float dx_dz = -oasis_fork.y * oasis_fork.z * 16.0 * a / 4050.0 * exp(-a * a / 4050.0);
+	NORMAL = normalize(vec3(NORMAL.x, NORMAL.y, NORMAL.z - dx_dz * NORMAL.x - 0.0016 * d * NORMAL.y));
 }
 void fragment() {
 	ALBEDO = base_color.rgb * mix(vec3(1.0), oasis_tint.rgb, 0.55);
