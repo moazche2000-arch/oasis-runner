@@ -32,11 +32,14 @@ func _initialize() -> void:
 			assert(lanes.size() == 3)
 			if required == "jump": jump_rows += 1
 			else: slide_rows += 1
-	for speed in [17.0, 24.0, 36.0, 45.0]:
-		for level in range(1, 6):
-			var spacing: float = game.row_spacing(speed, level)
-			assert(spacing < maxf(31, speed * (1.68 - level * 0.07)))
-			assert(spacing >= 27 and spacing / speed >= 1.2 - 0.0001, "Not enough time to recover between actions")
+	for speed in [17.0, 24.0, 36.0, 44.0, 53.0]:
+		var previous := INF
+		for seconds in [0.0, 30.0, 90.0, 180.0, 360.0, 900.0]:
+			var spacing: float = game.row_spacing(speed, 1, seconds)
+			assert(spacing <= previous, "Row spacing widened with time at fixed speed")
+			assert(spacing >= 28 and spacing / speed >= 0.57 - 0.0001, "No time for a two-lane dodge")
+			previous = spacing
+		assert(previous < game.row_spacing(speed, 1, 0), "Long runs never tightened the obstacle spacing")
 	assert(jump_rows > 500 and slide_rows > 500)
 	game.free()
 	print("ROUTES PASS: 10000 rows, full-width jump/slide walls, no impossible walls, shorter spacing with recovery time")

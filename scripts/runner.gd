@@ -147,6 +147,7 @@ func _cache_nodes(base: Node) -> void:
 
 func reset() -> void:
 	lane = 1
+	rotation.y = 0
 	position = Vector3(0, 0, Z)
 	height = 0
 	velocity_y = 0

@@ -1,5 +1,6 @@
 extends Node3D
 
+const TrackVisual = preload("res://scripts/track_visual.gd")
 const Art = preload("res://scripts/art.gd")
 const BAKED_CITY = preload("res://assets/baked/city.scn")
 const LENGTH := 18.0
@@ -9,6 +10,18 @@ var camera: Camera3D
 var environment: WorldEnvironment
 var rng := RandomNumberGenerator.new()
 var traveled := 0.0
+var fork_root: Node3D
+var other_arm: Node3D
+var fork_position := -10000.0
+var fork_side := -1.0
+var fork_target_side := -1.0
+var fork_visual := false
+var theme_tint := Color.WHITE
+var target_tint := Color.WHITE
+var target_fog := Color("c6b1a0")
+var signs: Array[Label3D] = []
+var water_accents: Array[Node3D] = []
+var market_accents: Array[Node3D] = []
 var bake_mode := false
 var mobile_profile := OS.has_feature("mobile") or "--mobile-preview" in OS.get_cmdline_user_args()
 
@@ -16,6 +29,8 @@ func _ready() -> void:
 	if bake_mode:
 		build_procedural()
 		return
+	TrackVisual.initialize()
+	TrackVisual.set_fork(-10000, -1, 0)
 	var city := BAKED_CITY.instantiate()
 	add_child(city)
 	for i in COUNT:
@@ -23,6 +38,12 @@ func _ready() -> void:
 	camera = city.get_node("Camera")
 	environment = city.get_node("Environment")
 	_apply_soft_rendering(city)
+	_build_route_accents()
+	for chunk in segments: TrackVisual.apply(chunk)
+	_collect_signs(city)
+	_hide_underlay(city)
+	_build_ground()
+	_build_fork()
 	if mobile_profile:
 		Engine.max_fps = 60
 		for child in city.get_children():
@@ -38,7 +59,7 @@ func _apply_soft_rendering(city: Node3D) -> void:
 	env.ambient_light_color = Color("d8e0df")
 	env.fog_light_color = Color("c6b1a0")
 	env.fog_light_energy = 0.60
-	env.fog_density = 0.0085
+	env.fog_density = 0.0045
 	env.fog_sky_affect = 0.25
 	var sky_material := env.sky.sky_material as ProceduralSkyMaterial
 	if sky_material:
@@ -220,13 +241,15 @@ func _batch_chunk(chunk: Node3D) -> void:
 		var material := instance.material_override
 		var key := str(material.get_instance_id()) + ":" + str(instance.cast_shadow)
 		if not groups.has(key):
-			groups[key] = {"v": PackedVector3Array(), "n": PackedVector3Array(), "i": PackedInt32Array(), "material": material, "cast": instance.cast_shadow}
+			groups[key] = {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray(), "i": PackedInt32Array(), "material": material, "cast": instance.cast_shadow}
 		var group: Dictionary = groups[key]
 		var vertices: PackedVector3Array = group.v
 		var normals: PackedVector3Array = group.n
+		var colors: PackedColorArray = group.c
 		var indices: PackedInt32Array = group.i
 		var transform_local := chunk.global_transform.affine_inverse() * instance.global_transform
 		var normal_basis := transform_local.basis.inverse().transposed()
+		var side := signf(transform_local.origin.x) if absf(transform_local.origin.x) > 5.5 else 0.0
 		for surface in instance.mesh.get_surface_count():
 			var arrays := instance.mesh.surface_get_arrays(surface)
 			var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
@@ -235,12 +258,14 @@ func _batch_chunk(chunk: Node3D) -> void:
 			for i in points.size():
 				vertices.append(transform_local * points[i])
 				normals.append((normal_basis * surface_normals[i]).normalized() if i < surface_normals.size() else Vector3.UP)
+				colors.append(Color(side * 0.5 + 0.5, 1, 1))
 			if arrays[Mesh.ARRAY_INDEX] != null and arrays[Mesh.ARRAY_INDEX].size() > 0:
 				for index in arrays[Mesh.ARRAY_INDEX]: indices.append(offset + index)
 			else:
 				for index in points.size(): indices.append(offset + index)
 		group.v = vertices
 		group.n = normals
+		group.c = colors
 		group.i = indices
 		instance.get_parent().remove_child(instance)
 		instance.queue_free()
@@ -249,6 +274,7 @@ func _batch_chunk(chunk: Node3D) -> void:
 		arrays.resize(Mesh.ARRAY_MAX)
 		arrays[Mesh.ARRAY_VERTEX] = group.v
 		arrays[Mesh.ARRAY_NORMAL] = group.n
+		arrays[Mesh.ARRAY_COLOR] = group.c
 		arrays[Mesh.ARRAY_INDEX] = group.i
 		var merged := ArrayMesh.new()
 		merged.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
@@ -264,11 +290,172 @@ func _collect_meshes(parent: Node3D, result: Array[MeshInstance3D]) -> void:
 
 func advance(amount: float) -> void:
 	traveled += amount
+	if fork_visual:
+		fork_position += amount
+		fork_side = move_toward(fork_side, fork_target_side, amount * 0.13)
+		var weight := 1.0 - smoothstep(44.0, 160.0, fork_position - 4.0)
+		TrackVisual.set_fork(fork_position, fork_side, weight)
+		fork_root.position.z = fork_position
+		other_arm.scale.x = -fork_side
+		if weight <= 0:
+			fork_visual = false
+			fork_root.hide()
+	theme_tint = theme_tint.lerp(target_tint, minf(1, amount * 0.035))
+	RenderingServer.global_shader_parameter_set("oasis_tint", theme_tint)
+	var env := environment.environment
+	env.fog_light_color = env.fog_light_color.lerp(target_fog, minf(1, amount * 0.035))
+	var sky := env.sky.sky_material as ProceduralSkyMaterial
+	if sky:
+		sky.sky_horizon_color = sky.sky_horizon_color.lerp(target_fog.lightened(0.12), minf(1, amount * 0.035))
 	for c in segments:
 		c.position.z += amount
 		if c.position.z > 36:
 			c.position.z -= LENGTH * COUNT
-		c.visible = c.position.z >= -96
+		c.visible = c.position.z >= -200
+	for sign in signs:
+		var base: Vector3 = sign.get_meta("track_base")
+		var p: Vector3 = sign.get_parent().to_global(base)
+		var scenery_side := signf(p.x) if absf(p.x) > 5.5 else 0.0
+		if scenery_side * TrackVisual.fork_side < -0.5:
+			p.x -= 2 * TrackVisual.fork_side * TrackVisual.fork_weight * TrackVisual.branch_shape(TrackVisual.fork_z - p.z)
+		p.x += TrackVisual.offset_at(p.z)
+		p.y += TrackVisual.height_at(p.z)
+		sign.global_position = p
+
+func _collect_signs(node: Node) -> void:
+	if node is Label3D:
+		node.set_meta("track_base", node.position)
+		signs.append(node)
+	for child in node.get_children(): _collect_signs(child)
+
+func _hide_underlay(node: Node) -> void:
+	if node is MeshInstance3D and node.material_override is StandardMaterial3D:
+		if node.material_override.albedo_color.is_equal_approx(Color("997e75")): node.hide()
+	for child in node.get_children(): _hide_underlay(child)
+
+func _build_fork() -> void:
+	fork_root = Node3D.new()
+	add_child(fork_root)
+	other_arm = Node3D.new()
+	fork_root.add_child(other_arm)
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var indices := PackedInt32Array()
+	for i in 25:
+		var d := float(i) * 4
+		var x := 2.0 * TrackVisual.branch_shape(d)
+		for edge in [-1.0, 1.0]:
+			vertices.append(Vector3(x + edge * 4.8, 0.12, -d))
+			normals.append(Vector3.UP)
+		if i > 0:
+			var a := (i - 1) * 2
+			indices.append_array(PackedInt32Array([a, a + 2, a + 1, a + 1, a + 2, a + 3]))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var road := ArrayMesh.new()
+	road.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	Art.mesh(other_arm, road, Vector3.ZERO, Art.mat("53646b"))
+	for edge in [-1.0, 1.0]:
+		var points := PackedVector3Array()
+		for i in range(7, 25):
+			var d := float(i) * 4
+			points.append(Vector3(2.0 * TrackVisual.branch_shape(d) + edge * 4.8, 0.25, -d))
+		Art.tube(other_arm, points, 0.12, "d9c5a1")
+	for i in range(3, 24, 2):
+		var d := float(i) * 4
+		Art.box(other_arm, Vector3(2 * TrackVisual.branch_shape(d), 0.16, -d), Vector3(0.10, 0.02, 2.6), "d5c0a2")
+	_batch_chunk(other_arm)
+	for side in [-1, 1]:
+		Art.capsule(fork_root, Vector3(side * 5.9, 2.6, 1), 0.13, 5.2, "bc9a70")
+		Art.rounded_box(fork_root, Vector3(side * 6.0, 4.25, 1), Vector3(4.1, 1.8, 0.3), "b88544" if side > 0 else "428e94", 0.18)
+		Art.sign_text(fork_root, "سوق الذهب" if side > 0 else "بحيرة الهدوء", Vector3(side * 6.0, 4.5, 1.2), Color("fff1d3"), 44)
+		Art.sign_text(fork_root, "عملات مضاعفة" if side > 0 else "حواجز أقل", Vector3(side * 6.0, 3.93, 1.2), Color("fff1d3"), 30)
+	TrackVisual.apply(fork_root, false)
+	_collect_signs(fork_root)
+	fork_root.hide()
+
+func _build_ground() -> void:
+	# A subdivided desert surface follows the horizon; no floating road over sky.
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var indices := PackedInt32Array()
+	for z in 37:
+		for x in 17:
+			vertices.append(Vector3((x - 8) * 16.0, -1.0, 40.0 - z * 8.0))
+			normals.append(Vector3.UP)
+			if z > 0 and x > 0:
+				var a := (z - 1) * 17 + x - 1
+				indices.append_array(PackedInt32Array([a, a + 17, a + 1, a + 1, a + 17, a + 18]))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var ground_mesh := ArrayMesh.new()
+	ground_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var ground := Art.mesh(self, ground_mesh, Vector3.ZERO, Art.mat("c8ac87"))
+	ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	TrackVisual.apply(ground, false)
+
+func _build_route_accents() -> void:
+	for index in segments.size():
+		var chunk := segments[index]
+		var water := Node3D.new()
+		chunk.add_child(water)
+		for side in [-1, 1]:
+			Art.ellipsoid(water, Vector3(side * 7.1, -0.42, 0), Vector3(3.2, 0.18, 17.6), "58b4bd")
+		water_accents.append(water)
+		_batch_chunk(water)
+		water.hide()
+		if index % 3 != 0: continue
+		var market := Node3D.new()
+		chunk.add_child(market)
+		for side in [-1, 1]:
+			Art.capsule(market, Vector3(side * 5.8, 2.3, 0), 0.08, 4.6, "d6ad6d")
+			Art.rounded_box(market, Vector3(side * 5.8, 3.5, 0), Vector3(0.8, 1.9, 0.12), "dfab49", 0.05)
+		market_accents.append(market)
+		_batch_chunk(market)
+		market.hide()
+
+func reset_route() -> void:
+	fork_visual = false
+	fork_position = -10000
+	fork_side = -1
+	fork_target_side = -1
+	TrackVisual.set_fork(-10000, -1, 0)
+	fork_root.hide()
+	target_tint = Color.WHITE
+	theme_tint = Color.WHITE
+	target_fog = Color("c6b1a0")
+	RenderingServer.global_shader_parameter_set("oasis_tint", Color.WHITE)
+	for accent in water_accents: accent.hide()
+	for accent in market_accents: accent.hide()
+
+func begin_fork(z: float, _number: int) -> void:
+	fork_visual = true
+	fork_position = z
+	fork_side = -1
+	fork_target_side = -1
+	fork_root.position.z = z
+	fork_root.show()
+	TrackVisual.set_fork(z, -1, 1)
+
+func preview_choice(side: int) -> void:
+	fork_target_side = float(side)
+
+func choose_route(side: int, variant: int) -> void:
+	fork_target_side = float(side)
+	for accent in water_accents: accent.visible = side < 0
+	for accent in market_accents: accent.visible = side > 0
+	if side > 0:
+		target_tint = Color("ffd297") if variant == 0 else Color("e3b8ff")
+		target_fog = Color("e4bc86") if variant == 0 else Color("a795c7")
+	else:
+		target_tint = Color("a0e3ed") if variant == 0 else Color("afdfb0")
+		target_fog = Color("90bfc9") if variant == 0 else Color("9dbf99")
 
 func set_camera(delta: float, speed: float, player_x: float, menu: bool = false) -> void:
 	var dest := Vector3(-4.8, 5.5, 13.5) if menu else Vector3(player_x * 0.14, 5.5, 13)
@@ -281,6 +468,10 @@ func set_camera(delta: float, speed: float, player_x: float, menu: bool = false)
 		base_fov = rad_to_deg(2.0 * atan(tan(deg_to_rad(70.0) / 2.0) * (720.0 / 1280.0) / (view_size.x / view_size.y)))
 		dest = Vector3(-1.3, 7.8, 18.5) if menu else Vector3(player_x * 0.10, 7.8, 18)
 		target = Vector3(0, 1.6, -18) if menu else Vector3(player_x * 0.14, 1.2, -18)
+	if not menu:
+		var turn := TrackVisual.offset_at(target.z)
+		dest.x -= (dest.z - 4.0) / (4.0 - target.z) * turn
+		target.x += turn
 	if delta <= 0:
 		camera.position = dest
 	else:

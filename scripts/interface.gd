@@ -26,6 +26,7 @@ var coins_label: Label
 var round_coins_label: Label
 var speed_label: Label
 var stage_label: Label
+var fork_label: Label
 var power_label: Label
 var inventory: Control
 var inventory_title: Label
@@ -66,6 +67,12 @@ func _ready() -> void:
 	theme = theme_new
 	_build_menu()
 	_build_hud()
+	fork_label = _label(hud, "", 22, CREAM)
+	fork_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	fork_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	fork_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	fork_label.add_theme_stylebox_override("normal", _style(Color(0.04, 0.13, 0.17, 0.94), 16, MINT))
+	fork_label.hide()
 	_build_overlay()
 	toast_label = _label(self, "", 23, CREAM)
 	toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -422,10 +429,11 @@ func show_help() -> void:
 		var desc := _label(modal, rows[i][1], 23 if mobile_ui else 17, CREAM)
 		desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		_place(desc, 245, 210 + i * 67, 300, 43)
-	var hint := _label(modal, "اسحب للتنقّل، فوق للقفز وتحت للانزلاق.\nقد تُسد المسارات الثلاثة؛ اقفز أو انزلق لتجاوزها.", 16, MUTED)
+	var hint := _label(modal, "اسحب للتنقّل، فوق للقفز وتحت للانزلاق.\nقد تُسد المسارات الثلاثة؛ اقفز أو انزلق.
+عند المفترق: يمين لعملات أكثر، يسار لحواجز أقل.", 16, MUTED)
 	if mobile_ui:
 		hint.add_theme_font_size_override("font_size", 21)
-	_place(hint, 43, 497, 506, 74)
+	_place(hint, 43, 487, 506, 100)
 	if mobile_ui:
 		var version := _label(modal, "عند الموت تفقد أدوات الحقيبة حتى لو لم تستخدمها", 16, ORANGE)
 		_place(version, 43, 592, 506, 35)
@@ -534,7 +542,11 @@ func update_hud(distance: float, coins: int, speed: float, stage: int, powers: D
 	round_coins_label.text = ar("الجولة: %s" % coins)
 	speed_label.text = ar(int(speed * 3.6))
 	var names := ["البداية", "إيقاع المدينة", "خط سريع", "فوق الحدود", "بلا حدود"]
-	stage_label.text = ar("المرحلة %s  ·  %s" % [stage, names[mini(stage - 1, 4)]])
+	var area: String = "سوق الذهب" if game.route == "rich" else ("بحيرة الهدوء" if game.route == "calm" else names[mini(stage - 1, 4)])
+	stage_label.text = ar("المرحلة %s  ·  %s" % [stage, area])
+	fork_label.text = ar(game.fork_status())
+	fork_label.visible = game.fork_active
+	if game.fork_active: toast_label.hide()
 	var active: Array[String] = []
 	for k in ["shield", "magnet", "boost"]:
 		if powers[k] > 0:
@@ -604,6 +616,7 @@ func _layout() -> void:
 	var portrait := size.x < size.y
 	menu_shader.material.set_shader_parameter("vertical", portrait)
 	if portrait: _layout_portrait()
+	if fork_label: _place(fork_label, 28 if portrait else size.x / 2 - 320, 215 if portrait else 180, size.x - 56 if portrait else 640, 142)
 
 func _layout_portrait() -> void:
 	var width := size.x

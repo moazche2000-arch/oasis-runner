@@ -13,7 +13,9 @@ var save_path := "user://smoke-progress.json" if "--smoke" in OS.get_cmdline_use
 const POWER_LENGTHS := {"shield": 16.0, "magnet": 11.0, "boost": 6.0}
 const POWER_FIRST_ROW := 12
 const POWER_ROW_INTERVAL := 24
-const VISIBLE_TRACK_AHEAD := 90.0
+const VISIBLE_TRACK_AHEAD := 190.0
+const FIRST_FORK := 450.0
+const FORK_INTERVAL := 700.0
 var mode := Mode.MENU
 var world: Node3D
 var runner: Node3D
@@ -27,6 +29,13 @@ var mobile_profile := OS.has_feature("mobile") or "--mobile-preview" in OS.get_c
 var sparks: Array[Dictionary] = []
 var rng := RandomNumberGenerator.new()
 var distance := 0.0
+var run_seconds := 0.0
+var next_fork := FIRST_FORK
+var fork_active := false
+var fork_choice := -1
+var fork_number := 0
+var route := "normal"
+var route_variant := 0
 var coins := 0
 var speed := 17.0
 var stage := 1
@@ -136,6 +145,14 @@ func start_run() -> void:
 	runner.reset()
 	_apply_upgrades()
 	distance = 0
+	run_seconds = 0
+	next_fork = FIRST_FORK
+	fork_active = false
+	fork_choice = -1
+	fork_number = 0
+	route = "normal"
+	route_variant = 0
+	world.reset_route()
 	coins = 0
 	collected_tokens = 0
 	run_banked = false
@@ -170,7 +187,7 @@ func plan_row(index: int, level: int) -> Dictionary:
 	if index == 2:
 		return {"safe": 1, "obstacles": [{"lane": 2, "kind": "train"}]}
 	var safe := rng.randi_range(0, 2)
-	if index >= 6 and index % 7 == 6:
+	if index >= 6 and index % (14 if route == "calm" else 7) == 6:
 		var required := "jump" if int(index / 7) % 2 == 0 else "slide"
 		var variants := ["barrier", "barrels", "boulder"] if required == "jump" else ["gate", "canopy"]
 		var wall: Array[Dictionary] = []
@@ -181,7 +198,7 @@ func plan_row(index: int, level: int) -> Dictionary:
 	var obstacles: Array[Dictionary] = []
 	for track in 3:
 		if track == safe: continue
-		if obstacles.is_empty() or rng.randf() < minf(0.88, 0.36 + level * 0.10):
+		if obstacles.is_empty() or (route != "calm" and rng.randf() < minf(0.96, 0.36 + level * 0.10)):
 			obstacles.append({"lane": track, "kind": choices[(index - 3 + obstacles.size() * 3) % choices.size()]})
 	return {"safe": safe, "obstacles": obstacles}
 
@@ -190,23 +207,59 @@ func road_power(index: int) -> String:
 	return ["shield", "magnet", "boost"][int((index - POWER_FIRST_ROW) / POWER_ROW_INTERVAL) % 3]
 
 func _spawn_ahead() -> void:
-	while next_row_z > -160:
+	while next_row_z > -220:
 		var plan := plan_row(row_index, stage)
 		var required: String = plan.get("required", "")
-		for obstacle in plan.obstacles:
+		var absolute_row := distance + Runner.Z - next_row_z
+		# Clear approaches let the player read and choose without a surprise collision.
+		var in_junction := absolute_row > next_fork - 105 and absolute_row < next_fork + 50
+		for obstacle in ([] if in_junction else plan.obstacles):
 			var item := _add_entity(obstacle.kind, obstacle.lane, next_row_z)
 			item.required_action = required
 		var safe: int = plan.get("route", plan.safe)
-		for j in 5:
+		for j in (7 if route == "rich" else 5):
 			var coin := _add_entity("coin", safe, next_row_z + 10 - j * 3.7)
-			if required == "jump": coin.base_height += sin(j * PI / 4.0) * 1.4
+			if required == "jump": coin.base_height += sin(mini(j, 4) * PI / 4.0) * 1.4
 		var power := road_power(row_index)
 		if not power.is_empty(): _add_entity(power, safe, next_row_z + 16)
 		row_index += 1
 		next_row_z -= row_spacing(speed, stage)
 
-func row_spacing(at_speed: float, level: int) -> float:
-	return maxf(27.0, at_speed * (1.50 - mini(level, 5) * 0.06))
+func row_spacing(at_speed: float, _level: int, seconds: float = -1.0) -> float:
+	var t := run_seconds if seconds < 0 else seconds
+	# Physical gaps shrink from 36 m toward 28 m as speed also rises.
+	# Even boosted speed preserves enough space for a two-lane dodge.
+	var meters := 28.0 + 8.0 * exp(-t / 90.0)
+	return maxf(meters, at_speed * 0.57) * (1.22 if route == "calm" else 1.0)
+
+func fork_status() -> String:
+	if not fork_active: return ""
+	var remaining := ceili(maxf(0, next_fork - distance))
+	return "مفترق بعد %s م · اسحب لاختيار الطريق\nاليمين: عملات مضاعفة  |  اليسار: حواجز أقل\nاختيارك: %s" % [remaining, "سوق الذهب" if fork_choice > 0 else "بحيرة الهدوء"]
+
+func _tick_fork() -> void:
+	if not fork_active and distance >= next_fork - 105:
+		fork_active = true
+		fork_choice = -1
+		world.begin_fork(Runner.Z - (next_fork - distance), fork_number)
+		audio.play("power")
+	if fork_active and distance >= next_fork:
+		_choose_route(fork_choice)
+
+func _choose_route(side: int) -> void:
+	route = "rich" if side > 0 else "calm"
+	route_variant = fork_number % 2
+	fork_number += 1
+	fork_active = false
+	world.choose_route(side, route_variant)
+	# Keep visible actors in place instead of popping a replacement road into view.
+	if route == "calm":
+		for item in entities:
+			if item.is_obstacle() and item.position.z < Runner.Z - 50 and item.required_action.is_empty() and item.lane == 1: item.used = true
+	next_fork += FORK_INTERVAL
+	ui.toast("سوق الذهب · قيمة العملات مضاعفة" if side > 0 else "بحيرة الهدوء · عقبات أقل ومسافات أوسع", 4)
+	audio.play("power")
+
 
 func _physics_process(delta: float) -> void:
 	if not startup_ready: return
@@ -248,19 +301,23 @@ func _physics_process(delta: float) -> void:
 func _tick_run(delta: float) -> void:
 	for k in powers:
 		powers[k] = maxf(0, powers[k] - delta)
-	var next_stage := mini(5, 1 + int(distance / 400))
+	run_seconds += delta
+	var next_stage := 1 + int(run_seconds / 24.0)
 	if next_stage != stage:
 		stage = next_stage
 		ui.toast("المرحلة %s   /   السرعة ترتفع!" % stage, 3)
 		audio.play("power")
-	var target_speed := minf(36, 17.0 + distance * 0.0075)
+	var target_speed := minf(44, 17.0 + run_seconds * 0.17)
 	if powers.boost > 0: target_speed += 9.0
 	speed = move_toward(speed, target_speed, delta * 9)
 	var amount := speed * delta
 	distance += amount
+	_tick_fork()
 	_challenge_event("distance", amount)
 	world.advance(amount)
 	runner.tick(delta, speed, powers.shield > 0 or powers.boost > 0)
+	var heading := -atan(World.TrackVisual.offset_at(-18) / 22.0)
+	runner.rotation.y = lerp_angle(runner.rotation.y, heading, minf(1, delta * 5))
 	world.set_camera(delta, speed, runner.position.x)
 	next_row_z += amount
 	_spawn_ahead()
@@ -304,7 +361,7 @@ func _tick_pickup(e: Node3D, delta: float) -> void:
 		e.used = true
 		if e.kind == "coin":
 			collected_tokens += 1
-			coins += shop.coin_value(collected_tokens)
+			coins += shop.coin_value(collected_tokens) * (2 if route == "rich" else 1)
 			_challenge_event("coins")
 			audio.play("coin")
 			_burst(e.position + Vector3(0, e.base_height, 0), "ffcd75", 4)
@@ -423,6 +480,10 @@ func go_home() -> void:
 
 func action(which: String) -> void:
 	if mode != Mode.RUNNING: return
+	if fork_active and which in ["left", "right"]:
+		fork_choice = 1 if which == "right" else -1
+		world.preview_choice(fork_choice)
+		_update_hud()
 	var performed := false
 	match which:
 		"left": performed = runner.switch_lane(-1)
@@ -728,6 +789,9 @@ func _smoke_test() -> void:
 	audio.muted = true
 	var peak_entities := 0
 	for frame in 13200:
+		if fork_active:
+			var desired := 1 if fork_number % 2 == 0 else -1
+			if fork_choice != desired: action("right" if desired > 0 else "left")
 		var blocked := [false, false, false]
 		var nearest: Node3D
 		var nearest_distance := INF
@@ -752,10 +816,10 @@ func _smoke_test() -> void:
 		_tick_run(1.0 / 60)
 		assert(mode == Mode.RUNNING, "Run with required jumps/slides crashed at %s m" % int(distance))
 		peak_entities = maxi(peak_entities, entities.size())
-	assert(stage == 5 and speed >= 35, "Difficulty did not reach the final stage")
-	assert(peak_entities < 100, "Entity cleanup failed")
+	assert(stage >= 5 and speed >= 35, "Difficulty did not reach the final stage")
+	assert(peak_entities < 170, "Entity cleanup failed")
 	assert(coins > 25 and avoided > 20 and challenges.completed >= 3, "Long-run rewards failed")
-	assert(entities_created < 100, "The scene pool grew without bound during a long run")
+	assert(entities_created < 190, "The scene pool grew without bound during a long run")
 	print("Long-run: %s m, stage %s, %s coins, %s avoided, peak %s entities." % [int(distance), stage, coins, avoided, peak_entities])
 	coins = 80
 	run_banked = false

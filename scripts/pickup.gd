@@ -1,5 +1,6 @@
 extends Node3D
 
+const TrackVisual = preload("res://scripts/track_visual.gd")
 const Art = preload("res://scripts/art.gd")
 const OBSTACLES := ["barrier", "gate", "train", "boulder", "barrels", "canopy", "cart"]
 const KINDS := ["coin", "shield", "magnet", "boost", "barrier", "gate", "train", "boulder", "barrels", "canopy", "cart"]
@@ -35,6 +36,7 @@ func setup(type: String, track: int, z: float) -> void:
 		if spin:
 			spin.rotation = Vector3.ZERO
 			spin.position.y = base_height
+		update_perspective()
 		show()
 		return
 	match kind:
@@ -134,7 +136,17 @@ func setup(type: String, track: int, z: float) -> void:
 						var feather := Art.ellipsoid(spin, Vector3(-0.22 + i * 0.12, 0.20 + i * 0.03, 0), Vector3(0.10, 0.48, 0.09), "ffe9bc")
 						feather.rotation.z = 0.5 + i * 0.13
 			spin.position.y = base_height
+func update_perspective() -> void:
+	if not appearance: return
+	var ahead := 4.0 - position.z
+	# Created beyond the horizon at zero size; no hard visibility pop at 90 m.
+	var reveal := 1.0 - smoothstep(125.0, 190.0, ahead)
+	appearance.scale = Vector3.ONE * maxf(0.001, reveal)
+	appearance.position = Vector3(TrackVisual.offset_at(position.z), TrackVisual.height_at(position.z), 0)
+	appearance.rotation.x = atan(0.003 * maxf(0, 4.0 - position.z - 10.0))
+
 func animate(delta: float, time: float) -> void:
+	update_perspective()
 	if spin:
 		spin.rotation.y += delta * (2.8 if kind == "coin" else 1.2)
 		spin.position.y = base_height + sin(time * 3.5 + phase) * 0.12
