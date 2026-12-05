@@ -13,6 +13,7 @@ var save_path := "user://smoke-progress.json" if "--smoke" in OS.get_cmdline_use
 const POWER_LENGTHS := {"shield": 16.0, "magnet": 11.0, "boost": 6.0}
 const POWER_FIRST_ROW := 12
 const POWER_ROW_INTERVAL := 24
+const VISIBLE_TRACK_AHEAD := 90.0
 var mode := Mode.MENU
 var world: Node3D
 var runner: Node3D
@@ -44,6 +45,7 @@ var last_count := 4
 var crash_time := 0.0
 var elapsed := 0.0
 var first_help := false
+var forced_row_hint := false
 var touch_origin := Vector2.ZERO
 var touch_down := false
 var active_touch := -1
@@ -105,6 +107,7 @@ func _build_menu_scene() -> void:
 func _add_entity(kind: String, lane: int, z: float) -> Node3D:
 	var item: Node3D = entity_pool[kind].pop_back() if entity_pool.has(kind) and not entity_pool[kind].is_empty() else _new_entity(kind)
 	item.setup(kind, lane, z)
+	item.visible = z >= Runner.Z - VISIBLE_TRACK_AHEAD
 	entities.append(item)
 	return item
 
@@ -143,6 +146,7 @@ func start_run() -> void:
 	next_row_z = -60
 	row_index = 0
 	first_help = false
+	forced_row_hint = false
 	new_record = false
 	countdown = 3.0
 	last_count = 4
@@ -156,8 +160,8 @@ func start_run() -> void:
 	_spawn_ahead()
 	_update_hud()
 
-## Every row reserves a completely open lane. The gap is measured in reaction
-## time, including at maximum speed, so later rows never create a solid wall.
+## Most rows have an open lane. Occasional full-width rows share one required
+## action across all lanes, so every wall remains clearable without a power-up.
 func plan_row(index: int, level: int) -> Dictionary:
 	if index == 0:
 		return {"safe": 2, "obstacles": [{"lane": 1, "kind": "barrier"}]}
@@ -166,11 +170,18 @@ func plan_row(index: int, level: int) -> Dictionary:
 	if index == 2:
 		return {"safe": 1, "obstacles": [{"lane": 2, "kind": "train"}]}
 	var safe := rng.randi_range(0, 2)
+	if index >= 6 and index % 7 == 6:
+		var required := "jump" if int(index / 7) % 2 == 0 else "slide"
+		var variants := ["barrier", "barrels", "boulder"] if required == "jump" else ["gate", "canopy"]
+		var wall: Array[Dictionary] = []
+		for lane in 3:
+			wall.append({"lane": lane, "kind": variants[(index + lane) % variants.size()]})
+		return {"safe": -1, "route": safe, "required": required, "obstacles": wall}
 	var choices := Pickup.OBSTACLES
 	var obstacles: Array[Dictionary] = []
 	for track in 3:
 		if track == safe: continue
-		if obstacles.is_empty() or rng.randf() < minf(0.80, 0.25 + level * 0.11):
+		if obstacles.is_empty() or rng.randf() < minf(0.88, 0.36 + level * 0.10):
 			obstacles.append({"lane": track, "kind": choices[(index - 3 + obstacles.size() * 3) % choices.size()]})
 	return {"safe": safe, "obstacles": obstacles}
 
@@ -181,15 +192,21 @@ func road_power(index: int) -> String:
 func _spawn_ahead() -> void:
 	while next_row_z > -160:
 		var plan := plan_row(row_index, stage)
+		var required: String = plan.get("required", "")
 		for obstacle in plan.obstacles:
-			_add_entity(obstacle.kind, obstacle.lane, next_row_z)
-		var safe: int = plan.safe
+			var item := _add_entity(obstacle.kind, obstacle.lane, next_row_z)
+			item.required_action = required
+		var safe: int = plan.get("route", plan.safe)
 		for j in 5:
-			_add_entity("coin", safe, next_row_z + 10 - j * 3.7)
+			var coin := _add_entity("coin", safe, next_row_z + 10 - j * 3.7)
+			if required == "jump": coin.base_height += sin(j * PI / 4.0) * 1.4
 		var power := road_power(row_index)
 		if not power.is_empty(): _add_entity(power, safe, next_row_z + 16)
 		row_index += 1
-		next_row_z -= maxf(31.0, speed * (1.68 - minf(stage, 5) * 0.07))
+		next_row_z -= row_spacing(speed, stage)
+
+func row_spacing(at_speed: float, level: int) -> float:
+	return maxf(27.0, at_speed * (1.50 - mini(level, 5) * 0.06))
 
 func _physics_process(delta: float) -> void:
 	if not startup_ready: return
@@ -203,6 +220,7 @@ func _physics_process(delta: float) -> void:
 			for e in entities:
 				e.position.z += delta * 3.6
 				if e.position.z > 19: e.position.z -= 135
+				e.visible = e.position.z >= Runner.Z - VISIBLE_TRACK_AHEAD
 				e.animate(delta, elapsed)
 		Mode.COUNTDOWN:
 			world.set_camera(delta, speed, runner.position.x)
@@ -249,6 +267,10 @@ func _tick_run(delta: float) -> void:
 	for e in entities:
 		if e.used: continue
 		e.position.z += amount
+		e.visible = e.position.z >= Runner.Z - VISIBLE_TRACK_AHEAD
+		if not forced_row_hint and not e.required_action.is_empty() and Runner.Z - e.position.z > 0 and Runner.Z - e.position.z < speed * 2.0:
+			forced_row_hint = true
+			ui.toast("اقفز! الحواجز تسد كل المسارات" if e.required_action == "jump" else "انزلق! البوابات تسد كل المسارات", 2.0)
 		e.animate(delta, elapsed)
 		if not e.is_obstacle():
 			_tick_pickup(e, delta)
@@ -296,7 +318,7 @@ func _tick_pickup(e: Node3D, delta: float) -> void:
 func _tick_obstacle(e: Node3D) -> void:
 	var dz: float = e.position.z - Runner.Z
 	var in_depth: bool = absf(dz) < e.half_length + 0.34
-	var in_lane: bool = absf(e.position.x - runner.position.x) < 1.18
+	var in_lane: bool = absf(e.position.x - runner.position.x) < (1.65 if not e.required_action.is_empty() else 1.18)
 	if in_depth and in_lane and e.hits(runner.height, runner.slide_left > 0):
 		if runner.invulnerable > 0: return
 		if powers.boost > 0 or powers.shield > 0:
@@ -577,8 +599,10 @@ func _smoke_test() -> void:
 	for level in range(1, 6):
 		for row in 200:
 			var plan := plan_row(row, level)
+			var required: String = plan.get("required", "")
+			if not required.is_empty(): assert(plan.safe == -1 and plan.obstacles.size() == 3)
 			for obstacle in plan.obstacles:
-				assert(obstacle.lane != plan.safe, "An obstacle occupied the reserved lane")
+				if required.is_empty(): assert(obstacle.lane != plan.safe, "An ordinary row lost its open lane")
 				seen_obstacles[obstacle.kind] = true
 			verified += 1
 	assert(seen_obstacles.size() == 7, "Obstacle selection did not include every variant")
@@ -705,16 +729,28 @@ func _smoke_test() -> void:
 	var peak_entities := 0
 	for frame in 13200:
 		var blocked := [false, false, false]
+		var nearest: Node3D
+		var nearest_distance := INF
 		for entity in entities:
 			if entity.is_obstacle() and not entity.used and entity.position.z > Runner.Z - 22 and entity.position.z < Runner.Z + entity.half_length + 1:
-				blocked[entity.lane] = true
+				var gap: float = Runner.Z - entity.position.z
+				if gap < nearest_distance:
+					nearest_distance = gap
+					nearest = entity
+		if nearest:
+			for entity in entities:
+				if entity.is_obstacle() and not entity.used and absf(entity.position.z - nearest.position.z) < 1:
+					blocked[entity.lane] = true
 		if blocked[runner.lane]:
 			for candidate in 3:
 				if not blocked[candidate]:
 					runner.lane = candidate
 					break
+		if nearest and nearest_distance > 0 and nearest_distance < speed * 0.38:
+			if nearest.required_action == "jump" and runner.height <= 0.03: action("jump")
+			elif nearest.required_action == "slide" and runner.slide_left < 0.12: action("slide")
 		_tick_run(1.0 / 60)
-		assert(mode == Mode.RUNNING, "A safe-lane run crashed at %s m" % int(distance))
+		assert(mode == Mode.RUNNING, "Run with required jumps/slides crashed at %s m" % int(distance))
 		peak_entities = maxi(peak_entities, entities.size())
 	assert(stage == 5 and speed >= 35, "Difficulty did not reach the final stage")
 	assert(peak_entities < 100, "Entity cleanup failed")
@@ -860,6 +896,18 @@ func _capture() -> void:
 			_add_entity(item[0], item[1], item[2])
 		await get_tree().create_timer(0.2).timeout
 		get_viewport().get_texture().get_image().save_png("res://build/obstacle-review.png")
+		_clear_entities()
+		for lane in 3:
+			var wall := _add_entity(["barrier", "barrels", "boulder"][lane], lane, -16)
+			wall.required_action = "jump"
+		await get_tree().create_timer(0.2).timeout
+		get_viewport().get_texture().get_image().save_png("res://build/forced-jump-review.png")
+		_clear_entities()
+		for lane in 3:
+			var wall := _add_entity("gate" if lane == 1 else "canopy", lane, -16)
+			wall.required_action = "slide"
+		await get_tree().create_timer(0.2).timeout
+		get_viewport().get_texture().get_image().save_png("res://build/forced-slide-review.png")
 		ui.show_pause()
 		await get_tree().create_timer(0.2).timeout
 		get_viewport().get_texture().get_image().save_png("res://build/portrait-pause.png")

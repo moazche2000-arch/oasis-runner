@@ -422,9 +422,8 @@ func show_help() -> void:
 		var desc := _label(modal, rows[i][1], 23 if mobile_ui else 17, CREAM)
 		desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		_place(desc, 245, 210 + i * 67, 300, 43)
-	var hint := _label(modal, "على الجوال: اسحب يمينًا ويسارًا، فوق للقفز وتحت للانزلاق.\nالاندفاع يحميك تلقائيًا، والدرع يمتص صدمة واحدة.", 16, MUTED)
+	var hint := _label(modal, "اسحب للتنقّل، فوق للقفز وتحت للانزلاق.\nقد تُسد المسارات الثلاثة؛ اقفز أو انزلق لتجاوزها.", 16, MUTED)
 	if mobile_ui:
-		hint.text = "اسحب بأي مكان على الشاشة للعب.\nالدرع يمتص صدمة، والاندفاع يعطيك حماية."
 		hint.add_theme_font_size_override("font_size", 21)
 	_place(hint, 43, 497, 506, 74)
 	if mobile_ui:

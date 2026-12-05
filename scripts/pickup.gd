@@ -9,6 +9,7 @@ var appearance: Node3D
 var kind := "coin"
 var lane := 1
 var used := false
+var required_action := ""
 var passed := false
 var half_length := 0.4
 var spin: Node3D
@@ -21,6 +22,7 @@ func setup(type: String, track: int, z: float) -> void:
 	position = Vector3((lane - 1) * 3.0, 0, z)
 	phase = randf() * TAU
 	used = false
+	required_action = ""
 	passed = false
 	half_length = {"barrier": 0.55, "gate": 0.7, "train": 4.0, "boulder": 0.85, "barrels": 0.6, "canopy": 1.0, "cart": 1.6}.get(kind, 0.4)
 	base_height = 1.5 if kind in ["shield", "magnet", "boost"] else 1.15

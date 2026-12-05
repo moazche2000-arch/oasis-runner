@@ -38,7 +38,8 @@ func _apply_soft_rendering(city: Node3D) -> void:
 	env.ambient_light_color = Color("d8e0df")
 	env.fog_light_color = Color("c6b1a0")
 	env.fog_light_energy = 0.60
-	env.fog_density = 0.0038
+	env.fog_density = 0.0085
+	env.fog_sky_affect = 0.25
 	var sky_material := env.sky.sky_material as ProceduralSkyMaterial
 	if sky_material:
 		sky_material.sky_top_color = Color("718b9b")
@@ -267,7 +268,7 @@ func advance(amount: float) -> void:
 		c.position.z += amount
 		if c.position.z > 36:
 			c.position.z -= LENGTH * COUNT
-		if mobile_profile: c.visible = c.position.z >= -128
+		c.visible = c.position.z >= -96
 
 func set_camera(delta: float, speed: float, player_x: float, menu: bool = false) -> void:
 	var dest := Vector3(-4.8, 5.5, 13.5) if menu else Vector3(player_x * 0.14, 5.5, 13)
