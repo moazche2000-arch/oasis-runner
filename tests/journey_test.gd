@@ -24,13 +24,33 @@ func _run() -> void:
 	game.fork_options = {"left": "calm", "right": "rich"}
 	game.runner.lane = 2
 	game.action("right")
-	assert(game.fork_choice == 1 and game.world.fork_target_side == -1, "Preview swipes moved the city")
-	game.action("left")
-	game.action("right")
-	assert(game.world.fork_target_side == -1, "Lane swipes kept reversing the road bend")
+	assert(game.fork_choice == 0 and game.world.fork_target_side == -1, "Swiping chose a route before the decision screen")
 	game.distance = game.FIRST_FORK - 0.1
 	game._tick_run(0.1)
-	assert(game.route == "rich" and not game.fork_active)
+	assert(game.mode == game.Mode.FORK_CHOICE and game.route == "normal")
+	assert(is_equal_approx(game.distance, game.FIRST_FORK), "Overshot the fork")
+	assert(game.ui.overlay.visible and game.ui.last_overlay == "fork" and game.ui.fork_buttons.size() == 2)
+	game.powers.shield = 7.0
+	var frozen := [game.distance, game.run_seconds, game.elapsed, game.speed, game.powers.duplicate(), game.world.traveled, game.runner.position, game.runner.height, game.challenges.data(), game.world.camera.transform]
+	for frame in 600:
+		game._physics_process(1.0 / 60)
+		game._tick_run(1.0 / 60)
+	assert(frozen == [game.distance, game.run_seconds, game.elapsed, game.speed, game.powers.duplicate(), game.world.traveled, game.runner.position, game.runner.height, game.challenges.data(), game.world.camera.transform], "Waiting at the fork advanced gameplay or consumed tools")
+	game._notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	game._notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	game.resume_run()
+	game.go_home()
+	game._choose_route(0)
+	var escape := InputEventKey.new()
+	escape.pressed = true
+	escape.physical_keycode = KEY_ESCAPE
+	game._unhandled_input(escape)
+	assert(game.mode == game.Mode.FORK_CHOICE and game.ui.overlay.visible, "Choice was bypassed without selecting a road")
+	game.ui.fork_buttons.right.pressed.emit()
+	assert(game.mode == game.Mode.RUNNING and game.route == "rich" and not game.fork_active and not game.ui.overlay.visible)
+	var committed: float = game.next_fork
+	game.ui.fork_buttons.left.pressed.emit()
+	assert(game.next_fork == committed and game.route == "rich", "Double-click chose two roads")
 	assert(game.next_fork - game.FIRST_FORK >= 2600 and game.next_fork - game.FIRST_FORK <= 3800)
 	game.runner.position.x = 3
 	var before: int = game.coins
@@ -41,27 +61,23 @@ func _run() -> void:
 	var rich_hazards := 0
 	for i in 1000: rich_hazards += game.plan_row(i, 10).obstacles.size()
 	var rich_spacing: float = game.row_spacing(44, 10, 180)
-	game.fork_options.left = "calm"
-	game._choose_route(-1)
+	_choose(game, "calm")
 	game.rng.seed = 1877
 	var calm_hazards := 0
 	for i in 1000: calm_hazards += game.plan_row(i, 10).obstacles.size()
 	assert(calm_hazards < rich_hazards * 0.7 and game.row_spacing(44, 10, 180) > rich_spacing * 1.2)
-	game.fork_options.left = "magnetic"
-	game._choose_route(-1)
+	_choose(game, "magnetic")
 	game.runner.reset()
 	game._clear_entities()
 	var attracted: Node3D = game._add_entity("coin", 0, game.Runner.Z - 12)
 	for i in 45: game._tick_pickup(attracted, 1.0 / 60)
 	assert(attracted.position.x > -0.1 and game.powers.magnet == 0, "Magnetic route failed without a tool")
-	game.fork_options.left = "guardian"
-	game._choose_route(-1)
+	game.powers.shield = 0
+	_choose(game, "guardian")
 	assert(game.powers.shield > 0)
-	game.fork_options.left = "agile"
-	game._choose_route(-1)
+	_choose(game, "agile")
 	assert(game.runner.jump_impulse > game.shop.jump_impulse() and game.runner.slide_duration > game.shop.slide_duration())
-	game.fork_options.left = "rewards"
-	game._choose_route(-1)
+	_choose(game, "rewards")
 	assert(is_equal_approx(game.runner.jump_impulse, game.shop.jump_impulse()), "Previous route upgrades leaked")
 	game.challenges.completed = 0
 	game.challenges.progress = 7
@@ -132,10 +148,13 @@ func _run() -> void:
 		game.next_fork = 20
 		game.world.begin_fork(-16, game.fork_options)
 		game.world.advance(0)
-		game._update_hud()
+		game.mode = game.Mode.RUNNING
+		game._present_fork_choice()
 		await process_frame
 		await process_frame
 		root.get_texture().get_image().save_png("res://build/fork-choice.png")
+		game.ui.overlay.hide()
+		game.mode = game.Mode.PAUSED
 		for id in ["rich", "calm"]:
 			game.fork_active = false
 			game.route = id
@@ -146,9 +165,23 @@ func _run() -> void:
 			await process_frame
 			await process_frame
 			root.get_texture().get_image().save_png("res://build/route-" + id + ".png")
+		game.bank = 2000000
+		for item in game.Shop.UPGRADES: game.shop.levels[item.id] = 4
+		game.ui.show_shop("results", "upgrades")
+		await process_frame
+		await process_frame
+		root.get_texture().get_image().save_png("res://build/permanent-levels.png")
 	game.audio.shutdown()
 	game.queue_free()
 	await process_frame
 	for suffix in ["", ".bak", ".tmp"]: DirAccess.remove_absolute(isolated + suffix)
-	print("JOURNEY PASS: distant random forks, six verified benefits, ", contacts, " vehicle contact samples, level/smooth camera and continuous reveal")
+	print("JOURNEY PASS: mandatory paused choices, no timer/input bypass, six verified benefits, ", contacts, " vehicle contact samples, level/smooth camera and continuous reveal")
 	quit()
+
+func _choose(game: Node, id: String) -> void:
+	game.fork_active = true
+	game.mode = game.Mode.FORK_CHOICE
+	game.fork_options.left = id
+	game.ui.show_fork_choice()
+	game.ui.fork_buttons.left.pressed.emit()
+	assert(game.mode == game.Mode.RUNNING and game.route == id)

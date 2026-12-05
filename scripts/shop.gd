@@ -2,17 +2,17 @@ extends RefCounted
 ## Permanent levels persist; all stored round tools are lost on death.
 
 const UPGRADES := [
-	{"id": "jump", "name": "سيقان زنبركية", "description": "قفزة أعلى للنعامة في كل جولة", "prices": [1500, 4000, 8000], "color": "f1c27a"},
-	{"id": "slide", "name": "صحن الزحلقة", "description": "انزلاقة أغرب وأطول تحت العقبات", "prices": [1200, 3500, 7000], "color": "a6dfd0"},
-	{"id": "magnet", "name": "ريش مغناطيسي", "description": "ثلاث ثوانٍ إضافية للمغناطيس بكل مستوى", "prices": [1800, 4500, 9000], "color": "eeb6d0"},
-	{"id": "fortune", "name": "نعامة محظوظة", "description": "عملات إضافية أثناء جمع العملات", "prices": [2400, 6000, 12000], "color": "e9cf84"},
+	{"id": "jump", "name": "سيقان زنبركية", "description": "قفزة أعلى للنعامة مع كل ترقية", "prices": [15000, 40000, 100000, 250000, 625000], "color": "f1c27a"},
+	{"id": "slide", "name": "صحن الزحلقة", "description": "انزلاقة أطول تحت العقبات مع كل ترقية", "prices": [12000, 32000, 80000, 200000, 500000], "color": "a6dfd0"},
+	{"id": "magnet", "name": "ريش مغناطيسي", "description": "ثلاث ثوانٍ إضافية للمغناطيس بكل مستوى", "prices": [18000, 48000, 120000, 300000, 750000], "color": "eeb6d0"},
+	{"id": "fortune", "name": "نعامة محظوظة", "description": "عملات إضافية أكثر مع كل ترقية", "prices": [24000, 64000, 160000, 400000, 1000000], "color": "e9cf84"},
 ]
 const TOOLS := [
 	{"id": "shield", "name": "خوذة البيضة", "description": "اضغط أيقونتها وقت الحاجة لصدمة واحدة", "price": 250, "color": "a6dfd0"},
 	{"id": "magnet_pack", "name": "وجبة عملات", "description": "اضغط أيقونتها لجذب العملات حولك", "price": 200, "color": "eeb6d0"},
 	{"id": "boost", "name": "فلفل صاروخي", "description": "اضغط أيقونته للاندفاع مع الحماية", "price": 300, "color": "f1b17a"},
 ]
-const BAG := {"id": "bag", "name": "حقيبة النعامة", "prices": [1000, 2500, 5000]}
+const BAG := {"id": "bag", "name": "حقيبة النعامة", "prices": [10000, 30000, 90000]}
 const BAG_CAPACITIES := [1, 3, 4, 5]
 const STOCK_KEYS := {"shield": "shield", "magnet_pack": "magnet", "boost": "boost"}
 var levels := {"jump": 0, "slide": 0, "magnet": 0, "fortune": 0, "bag": 0}
@@ -20,6 +20,12 @@ var stock := {"shield": 0, "magnet": 0, "boost": 0}
 
 func catalog(tab: String) -> Array:
 	return TOOLS if tab == "tools" else UPGRADES
+
+func max_level(id: String) -> int:
+	if id == "bag": return BAG.prices.size()
+	for item in UPGRADES:
+		if item.id == id: return item.prices.size()
+	return 0
 
 func price(id: String) -> int:
 	if id == "bag":
@@ -66,7 +72,7 @@ func power_duration(kind: String) -> float:
 	return {"shield": 16.0, "magnet": 11.0 + levels.magnet * 3.0, "boost": 6.0}.get(kind, 0.0)
 
 func coin_value(token_number: int) -> int:
-	var every: int = [0, 8, 5, 3][levels.fortune]
+	var every: int = [0, 8, 5, 3, 2, 1][levels.fortune]
 	return 2 if every > 0 and token_number % every == 0 else 1
 
 func data() -> Dictionary:
@@ -76,7 +82,7 @@ func load_data(raw: Variant) -> void:
 	if not raw is Dictionary: return
 	var saved_levels: Variant = raw.get("levels", {})
 	var saved_stock: Variant = raw.get("stock", {})
-	for key in levels: levels[key] = _value(saved_levels, key, 3)
+	for key in levels: levels[key] = _value(saved_levels, key, max_level(key))
 	# Keep tools already purchased in older versions, even above the new bag limit.
 	# Further purchases stay blocked until enough tools are used or the bag grows.
 	for key in stock: stock[key] = _value(saved_stock, key, 5)

@@ -8,7 +8,7 @@ const Sound = preload("res://scripts/audio.gd")
 const Shop = preload("res://scripts/shop.gd")
 const Routes = preload("res://scripts/routes.gd")
 const Challenges = preload("res://scripts/challenges.gd")
-enum Mode { MENU, COUNTDOWN, RUNNING, PAUSED, CRASHED, RESULTS }
+enum Mode { MENU, COUNTDOWN, RUNNING, PAUSED, CRASHED, RESULTS, FORK_CHOICE }
 const SAVE_PATH := "user://progress.json"
 var save_path := "user://smoke-progress.json" if "--smoke" in OS.get_cmdline_user_args() else ("user://preview-progress.json" if "--capture" in OS.get_cmdline_user_args() else SAVE_PATH)
 const POWER_LENGTHS := {"shield": 16.0, "magnet": 11.0, "boost": 6.0}
@@ -34,7 +34,7 @@ var distance := 0.0
 var run_seconds := 0.0
 var next_fork := FIRST_FORK
 var fork_active := false
-var fork_choice := -1
+var fork_choice := 0
 var fork_number := 0
 var route := "normal"
 var fork_options := {"left": "calm", "right": "rich"}
@@ -152,7 +152,7 @@ func start_run() -> void:
 	run_seconds = 0
 	next_fork = FIRST_FORK
 	fork_active = false
-	fork_choice = -1
+	fork_choice = 0
 	fork_number = 0
 	route = "normal"
 	fork_options = {"left": "calm", "right": "rich"}
@@ -247,22 +247,32 @@ func roll_fork_options() -> Dictionary:
 	return {"left": left, "right": right}
 
 func fork_status() -> String:
-	if not fork_active: return ""
-	var remaining := ceili(maxf(0, next_fork - distance))
-	var selected := Routes.info(fork_options.right if fork_choice > 0 else fork_options.left)
-	return "مفترق بعد %s م · اسحب لاختيار الطريق\nيمين: %s | يسار: %s\nاختيارك: %s" % [remaining, Routes.info(fork_options.right).perk, Routes.info(fork_options.left).perk, selected.name]
+	if not fork_active or mode == Mode.FORK_CHOICE: return ""
+	return "مفترق بعد %s م\nستتوقف الجولة لتختار طريقك ومزاياه" % ceili(maxf(0, next_fork - distance))
 
 func _tick_fork() -> void:
 	if not fork_active and distance >= next_fork - 105:
 		fork_active = true
-		fork_choice = -1
+		fork_choice = 0
 		fork_options = roll_fork_options()
 		world.begin_fork(Runner.Z - (next_fork - distance), fork_options)
 		audio.play("power")
 	if fork_active and distance >= next_fork:
-		_choose_route(fork_choice)
+		_present_fork_choice()
+
+func _present_fork_choice() -> void:
+	if mode != Mode.RUNNING: return
+	mode = Mode.FORK_CHOICE
+	fork_choice = 0
+	touch_down = false
+	active_touch = -1
+	mouse_down = false
+	_update_hud()
+	ui.show_fork_choice()
 
 func _choose_route(side: int) -> void:
+	if mode != Mode.FORK_CHOICE or not fork_active or side not in [-1, 1]: return
+	fork_choice = side
 	route = fork_options.right if side > 0 else fork_options.left
 	fork_number += 1
 	fork_active = false
@@ -273,6 +283,13 @@ func _choose_route(side: int) -> void:
 		for item in entities:
 			if item.is_obstacle() and item.position.z < Runner.Z - 50 and item.required_action.is_empty() and item.lane == 1: item.used = true
 	next_fork += route_rng.randf_range(FORK_MIN_INTERVAL, FORK_MAX_INTERVAL)
+	mode = Mode.RUNNING
+	ui.overlay.hide()
+	ui.last_overlay = ""
+	touch_down = false
+	active_touch = -1
+	mouse_down = false
+	_update_hud()
 	var selected := Routes.info(route)
 	ui.toast(selected.name + " · " + selected.perk, 4)
 	audio.play("power")
@@ -280,7 +297,7 @@ func _choose_route(side: int) -> void:
 
 func _physics_process(delta: float) -> void:
 	if not startup_ready: return
-	elapsed += delta
+	if mode not in [Mode.PAUSED, Mode.FORK_CHOICE]: elapsed += delta
 	flash.color.a = maxf(0, flash.color.a - delta * 1.9)
 	match mode:
 		Mode.MENU:
@@ -313,9 +330,13 @@ func _physics_process(delta: float) -> void:
 			if crash_time > 0.8:
 				mode = Mode.RESULTS
 				ui.show_results(int(distance), coins, avoided, new_record)
-	_tick_sparks(delta if mode != Mode.PAUSED else 0)
+	_tick_sparks(0 if mode in [Mode.PAUSED, Mode.FORK_CHOICE] else delta)
 
 func _tick_run(delta: float) -> void:
+	if mode != Mode.RUNNING: return
+	if distance >= next_fork:
+		_tick_fork()
+		return
 	for k in powers:
 		powers[k] = maxf(0, powers[k] - delta)
 	run_seconds += delta
@@ -327,9 +348,8 @@ func _tick_run(delta: float) -> void:
 	var target_speed := minf(44, 17.0 + run_seconds * 0.17)
 	if powers.boost > 0: target_speed += 9.0
 	speed = move_toward(speed, target_speed, delta * 9)
-	var amount := speed * delta
+	var amount := minf(speed * delta, maxf(0, next_fork - distance))
 	distance += amount
-	_tick_fork()
 	_challenge_event("distance", amount)
 	world.advance(amount)
 	runner.tick(delta, speed, powers.shield > 0 or powers.boost > 0)
@@ -363,6 +383,7 @@ func _tick_run(delta: float) -> void:
 	if distance > 135 and not first_help:
 		first_help = true
 		ui.toast("الأدوات المضيئة تساعدك   /   اجمعها في طريقك", 3)
+	if mode == Mode.RUNNING: _tick_fork()
 
 func _tick_pickup(e: Node3D, delta: float) -> void:
 	var dx: float = absf(e.position.x - runner.position.x)
@@ -493,6 +514,7 @@ func resume_run() -> void:
 	ui.overlay.hide()
 
 func go_home() -> void:
+	if mode == Mode.FORK_CHOICE: return
 	if mode in [Mode.RUNNING, Mode.PAUSED, Mode.COUNTDOWN]: _bank_run()
 	mode = Mode.MENU
 	runner.reset()
@@ -501,10 +523,6 @@ func go_home() -> void:
 
 func action(which: String) -> void:
 	if mode != Mode.RUNNING: return
-	if fork_active and which in ["left", "right"]:
-		fork_choice = 1 if which == "right" else -1
-		world.preview_choice(fork_choice)
-		_update_hud()
 	var performed := false
 	match which:
 		"left": performed = runner.switch_lane(-1)
@@ -536,6 +554,7 @@ func _input(event: InputEvent) -> void:
 			touch_down = false
 
 func _unhandled_input(event: InputEvent) -> void:
+	if mode == Mode.FORK_CHOICE: return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var key: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
 		match key:
@@ -586,6 +605,7 @@ func _notification(what: int) -> void:
 		pause_run()
 		save_data()
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST and is_instance_valid(ui):
+		if mode == Mode.FORK_CHOICE: return
 		if ui.overlay.visible and ui.last_overlay == "shop": ui.close_shop()
 		elif mode in [Mode.RUNNING, Mode.COUNTDOWN]: pause_run()
 		elif mode == Mode.PAUSED: resume_run()
@@ -593,7 +613,7 @@ func _notification(what: int) -> void:
 		elif ui.overlay.visible: ui.overlay.hide()
 		else: get_tree().quit()
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
-		if mode in [Mode.RUNNING, Mode.PAUSED, Mode.COUNTDOWN]: _bank_run()
+		if mode in [Mode.RUNNING, Mode.PAUSED, Mode.COUNTDOWN, Mode.FORK_CHOICE]: _bank_run()
 		get_tree().quit()
 
 func _burst(pos: Vector3, color: String, count: int) -> void:
@@ -810,9 +830,8 @@ func _smoke_test() -> void:
 	audio.muted = true
 	var peak_entities := 0
 	for frame in 13200:
-		if fork_active:
-			var desired := 1 if fork_number % 2 == 0 else -1
-			if fork_choice != desired: action("right" if desired > 0 else "left")
+		if mode == Mode.FORK_CHOICE:
+			ui.fork_buttons["right" if fork_number % 2 == 0 else "left"].pressed.emit()
 		var blocked := [false, false, false]
 		var nearest: Node3D
 		var nearest_distance := INF
@@ -835,7 +854,7 @@ func _smoke_test() -> void:
 			if nearest.required_action == "jump" and runner.height <= 0.03: action("jump")
 			elif nearest.required_action == "slide" and runner.slide_left < 0.12: action("slide")
 		_tick_run(1.0 / 60)
-		assert(mode == Mode.RUNNING, "Run with required jumps/slides crashed at %s m" % int(distance))
+		assert(mode in [Mode.RUNNING, Mode.FORK_CHOICE], "Run with required jumps/slides crashed at %s m" % int(distance))
 		peak_entities = maxi(peak_entities, entities.size())
 	assert(stage >= 5 and speed >= 35, "Difficulty did not reach the final stage")
 	assert(peak_entities < 170, "Entity cleanup failed")
@@ -872,10 +891,10 @@ func _smoke_test() -> void:
 	assert(bank == credited + 17, "Wallet backup did not recover an interrupted save")
 	save_data()
 	_physics_process(1.0)
-	bank = 20000
+	bank = 200000
 	ui.show_shop("results")
 	buy_shop_item("jump")
-	assert(bank == 18500 and shop.levels.jump == 1 and is_equal_approx(runner.jump_impulse, 11.35))
+	assert(bank == 185000 and shop.levels.jump == 1 and is_equal_approx(runner.jump_impulse, 11.35))
 	buy_shop_item("shield")
 	var full_bag_balance := bank
 	buy_shop_item("magnet_pack")
@@ -884,7 +903,7 @@ func _smoke_test() -> void:
 	buy_shop_item("magnet_pack")
 	buy_shop_item("bag")
 	buy_shop_item("boost")
-	assert(bank == 14250 and shop.stock_total() == 3 and shop.capacity() == 4)
+	assert(bank == 144250 and shop.stock_total() == 3 and shop.capacity() == 4)
 	var recovered := Shop.new()
 	var saved = JSON.parse_string(FileAccess.get_file_as_string(save_path))
 	recovered.load_data(saved.shop)
@@ -1014,7 +1033,7 @@ func _capture() -> void:
 		runner.reset()
 		world.set_camera(0, 0, 0)
 		ui.show()
-		bank = 20000
+		bank = 200000
 		ui.show_shop("results")
 		await get_tree().create_timer(0.2).timeout
 		get_viewport().get_texture().get_image().save_png("res://build/shop-upgrades.png")

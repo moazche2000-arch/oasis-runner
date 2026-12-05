@@ -27,6 +27,7 @@ var round_coins_label: Label
 var speed_label: Label
 var stage_label: Label
 var fork_label: Label
+var fork_buttons := {}
 var power_label: Label
 var inventory: Control
 var inventory_title: Label
@@ -387,6 +388,41 @@ func show_pause() -> void:
 	if mobile_ui: hint.text = "خذ وقتك، واضغط متابعة وقت ما تكون جاهز"
 	_place(hint, 42, 533 if mobile_ui else 460, 510, 42)
 
+func show_fork_choice() -> void:
+	_clear_modal("fork", 850)
+	modal.size.x = 660
+	_layout()
+	fork_label.hide()
+	fork_buttons.clear()
+	_modal_title("الجولة متوقفة", "مفترق الطرق", "اختَر أحد الطريقين لتكمل المغامرة.")
+	var details := {
+		"rich": "ضاعف قيمة كل عملة تجمعها، مع خطوط عملات أطول.",
+		"calm": "عقبات ومجموعات مغلقة أقل، ومسافات أوسع بين الحواجز.",
+		"magnetic": "تنجذب العملات القريبة إليك تلقائيًا دون استخدام أداة.",
+		"guardian": "درع يحمي من صدمة واحدة عند الدخول، وينتهي بانتهاء مدته.",
+		"rewards": "احصل على عملات أكثر عند إكمال كل تحدٍّ في هذا الطريق.",
+		"agile": "قفزات أعلى وانزلاقات أطول طوال هذا الطريق.",
+	}
+	for i in 2:
+		var key := "right" if i == 0 else "left"
+		var side := 1 if i == 0 else -1
+		var id: String = game.fork_options[key]
+		var info: Dictionary = game.Routes.info(id)
+		var button := _button(modal, "", Rect2(32, 218 + i * 255, 596, 235), Callable(game, "_choose_route").bind(side))
+		button.name = "ForkRight" if side > 0 else "ForkLeft"
+		button.add_theme_stylebox_override("normal", _style(Color("203b47"), 16, Color(info.tint)))
+		fork_buttons[key] = button
+		_place(_label(button, "الطريق الأيمن" if side > 0 else "الطريق الأيسر", 18, MUTED), 20, 12, 550, 32)
+		_place(_label(button, info.name, 29, Color(info.tint)), 20, 46, 550, 46)
+		_place(_label(button, info.perk, 23, CREAM), 20, 95, 550, 38)
+		var description := _label(button, details[id], 19, MUTED)
+		description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_place(description, 20, 139, 550, 55)
+		_place(_label(button, "اسلك هذا الطريق", 20, MINT), 20, 197, 550, 32)
+	var hint := _label(modal, "الوقت والأدوات متوقفة حتى تختار طريقك", 20, MINT)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_place(hint, 32, 758, 596, 55)
+
 func show_settings() -> void:
 	_clear_modal("settings", 610 if mobile_ui else 570)
 	_modal_title("على مزاجك", "إعدادات الصوت", "موسيقى ومؤثرات مصمّمة للعبة")
@@ -487,15 +523,17 @@ func show_shop(return_to: String = "results", tab: String = "upgrades") -> void:
 		_place(description, 18, 52, 390, 41)
 		var state: String
 		if tab == "upgrades":
-			state = "المستوى %s من ٣" % game.shop.levels[item.id]
+			state = "المستوى %s من %s · كل ترقية أغلى" % [game.shop.levels[item.id], game.shop.max_level(item.id)]
 		else:
 			state = "معك %s · مخزون الحقيبة %s من %s" % [game.shop.stock[game.shop.STOCK_KEYS[item.id]], game.shop.stock_total(), game.shop.capacity()]
 		var level := _label(card, ar(state), 16, MUTED)
 		_place(level, 18, 99, 385, 32)
 		var price: int = game.shop.price(item.id)
 		var text := ar("%s عملة" % price) if price >= 0 else ("مكتمل" if tab == "upgrades" else "ممتلئ")
+		if tab == "upgrades" and price >= 0:
+			text = ("شراء" if game.shop.levels[item.id] == 0 else "ترقية") + "\n" + text
 		var buy := _button(card, text, Rect2(421, 36, 155, 65), Callable(game, "buy_shop_item").bind(item.id), price >= 0 and game.bank >= price)
-		buy.add_theme_font_size_override("font_size", 22)
+		buy.add_theme_font_size_override("font_size", 18 if tab == "upgrades" else 22)
 		buy.disabled = price < 0 or game.bank < price
 	if tab == "tools":
 		var bag := Panel.new()
