@@ -59,13 +59,13 @@ func _icons() -> void:
 	camera.fov = 34
 	var light := DirectionalLight3D.new()
 	light.rotation_degrees = Vector3(-25, -35, 0)
-	light.light_energy = 0.9
+	light.light_energy = 0.68
 	view.add_child(light)
 	var ambient := WorldEnvironment.new()
 	ambient.environment = Environment.new()
 	ambient.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	ambient.environment.ambient_light_color = Color("e8e2d0")
-	ambient.environment.ambient_light_energy = 0.72
+	ambient.environment.ambient_light_energy = 0.83
 	view.add_child(ambient)
 	for item in Wardrobe.CATALOG:
 		mount.set_outfit(item.id)

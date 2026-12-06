@@ -41,6 +41,16 @@ var owned := {}
 var equipped := ""
 var packs := 0
 
+const RARITIES := [
+	{"name": "شائع", "color": "c4cfbd"},
+	{"name": "نادر", "color": "83d5d0"},
+	{"name": "أسطوري", "color": "edc576"},
+]
+
+static func rarity(id: String) -> Dictionary:
+	var item := info(id)
+	return {} if item.is_empty() else RARITIES[item.tier]
+
 static func info(id: String) -> Dictionary:
 	for item in CATALOG:
 		if item.id == id: return item

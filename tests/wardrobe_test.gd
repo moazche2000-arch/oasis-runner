@@ -4,6 +4,11 @@ const Wardrobe = preload("res://scripts/wardrobe.gd")
 func _initialize() -> void:
 	_run.call_deferred()
 
+func _assert_no_odds(node: Node) -> void:
+	if node is Label or node is Button:
+		assert(not "%" in node.text and not "٪" in node.text, "Drop odds leaked into the wardrobe UI")
+	for child in node.get_children(): _assert_no_odds(child)
+
 func _run() -> void:
 	root.size = Vector2i(450, 800)
 	var wardrobe := Wardrobe.new()
@@ -18,6 +23,7 @@ func _run() -> void:
 		assert(ResourceLoader.exists("res://assets/clothes/" + item.id + ".scn"))
 		assert(ResourceLoader.exists("res://assets/clothes/icons/" + item.id + ".png"))
 	assert(tiers[0] > tiers[1] and tiers[1] > tiers[2] and tiers[2] > 0 and ids.size() >= 30)
+	assert(Wardrobe.rarity("missing").is_empty())
 	var counts := [0, 0, 0]
 	var seen := {}
 	for i in 100000:
@@ -118,6 +124,24 @@ func _run() -> void:
 	for card in grid.get_children():
 		assert(card.disabled)
 		assert(card.get_child(1).text == "لباس مجهول")
+		assert(card.get_node_or_null("RarityBadge") == null, "Undiscovered garment revealed its rarity")
+	_assert_no_odds(game.ui.modal)
+	game.wardrobe.owned = ids.duplicate()
+	game.ui.show_shop("menu", "clothes")
+	grid = game.ui.modal.get_node("ClothesCollection").get_child(0)
+	for item in Wardrobe.CATALOG:
+		var badge: Label = grid.get_node("Outfit_" + item.id + "/RarityBadge")
+		assert(badge.text == ["شائع", "نادر", "أسطوري"][item.tier])
+		assert(badge.get_theme_color("font_color").is_equal_approx(Color(Wardrobe.rarity(item.id).color)))
+	for id in ["engineer", "spider", "cosmic"]:
+		for duplicate in [false, true]:
+			game.ui.show_pack_reveal({"id":id, "name":Wardrobe.info(id).name, "duplicate":duplicate})
+			assert(game.ui.modal.get_node("RarityBadge").text == Wardrobe.rarity(id).name)
+			_assert_no_odds(game.ui.modal)
+		game.ui.WardrobeUI.detail(game.ui, id)
+		assert(game.ui.modal.get_node("RarityBadge").text == Wardrobe.rarity(id).name)
+	game.wardrobe = Wardrobe.new()
+	game.ui.show_shop("menu", "clothes")
 	if "--wardrobe-capture" in OS.get_cmdline_user_args():
 		await process_frame
 		await process_frame
@@ -128,6 +152,11 @@ func _run() -> void:
 		await process_frame
 		await process_frame
 		root.get_texture().get_image().save_png("res://build/clothes-unlocked.png")
+		var collection: ScrollContainer = game.ui.modal.get_node("ClothesCollection")
+		collection.scroll_vertical = int(collection.get_v_scroll_bar().max_value)
+		await process_frame
+		await process_frame
+		root.get_texture().get_image().save_png("res://build/clothes-rarities.png")
 		game.ui.show_pack_reveal({"id":"cosmic", "name":"سلطانة المجرّة", "duplicate":false})
 		await create_timer(0.5).timeout
 		root.get_texture().get_image().save_png("res://build/clothes-reveal.png")
@@ -149,5 +178,5 @@ func _run() -> void:
 	game.queue_free()
 	await process_frame
 	for suffix in ["", ".bak", ".tmp"]: DirAccess.remove_absolute(isolated + suffix)
-	print("WARDROBE PASS: 35 garments, weighted 100000 rolls, duplicates without rewards, 100 rare road intervals and missed gifts, death/save retention, locked collection, ostrich-only equipment")
+	print("WARDROBE PASS: 35 garments, weighted 100000 rolls, duplicates without rewards, 100 rare road intervals, save retention, rarity badges on discovered garments/reveals/details only, no displayed odds, ostrich-only equipment")
 	quit()

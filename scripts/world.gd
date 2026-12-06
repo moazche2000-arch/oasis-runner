@@ -21,7 +21,7 @@ var fork_target_side := -1.0
 var fork_visual := false
 var theme_tint := Color.WHITE
 var target_tint := Color.WHITE
-var target_fog := Color("c6b1a0")
+var target_fog := Color("cbbca8")
 var signs: Array[Label3D] = []
 var garden_accents: Array[Node3D] = []
 var market_accents: Array[Node3D] = []
@@ -60,27 +60,27 @@ func _apply_soft_rendering(city: Node3D) -> void:
 	get_viewport().msaa_3d = Viewport.MSAA_2X if mobile_profile else Viewport.MSAA_4X
 	get_viewport().scaling_3d_scale = 0.85 if mobile_profile else 1.0
 	var env := environment.environment
-	env.ambient_light_energy = 0.60
+	env.ambient_light_energy = 0.72
 	env.ambient_light_color = Color("d8e0df")
-	env.fog_light_color = Color("c6b1a0")
+	env.fog_light_color = Color("cbbca8")
 	env.fog_light_energy = 0.60
-	env.fog_density = 0.0038
+	env.fog_density = 0.0042
 	env.fog_sky_affect = 0.25
 	var sky_material := env.sky.sky_material as ProceduralSkyMaterial
 	if sky_material:
-		sky_material.sky_top_color = Color("6d879b")
-		sky_material.sky_horizon_color = Color("e8bf96")
-		sky_material.ground_bottom_color = Color("c3a276")
-		sky_material.ground_horizon_color = Color("d8bc96")
+		sky_material.sky_top_color = Color("8c9fa9")
+		sky_material.sky_horizon_color = Color("e5c7a6")
+		sky_material.ground_bottom_color = Color("c7b08b")
+		sky_material.ground_horizon_color = Color("dac3a1")
 		sky_material.sky_curve = 0.28
 	for child in city.get_children():
 		if child is DirectionalLight3D:
 			if child.light_energy > 0.5:
-				child.light_energy = 0.72
+				child.light_energy = 0.59
 				child.light_color = Color("ffe1ba")
-				child.shadow_opacity = 0.42
+				child.shadow_opacity = 0.28
 			else:
-				child.light_energy = 0.24
+				child.light_energy = 0.21
 				child.light_color = Color("c1d8dc")
 	Art.soften_materials(city)
 
@@ -207,7 +207,7 @@ func _building(parent: Node3D, pos: Vector3, h: float, index: int) -> void:
 	var colors := ["baaa8e", "bd957e", "aeb3a0", "c69e7b", "a88c7c"]
 	var w := rng.randf_range(4.5, 6.5)
 	var d := rng.randf_range(6, 10)
-	Art.rounded_box(b, Vector3(0, h / 2, 0), Vector3(w, h, d), colors[index % colors.size()], 0.50)
+	Art.rounded_box(b, Vector3(0, h / 2, 0), Vector3(w, h, d), colors[index % colors.size()], 0.70)
 	Art.rounded_box(b, Vector3(0, h - 0.08, 0), Vector3(w + 0.20, 0.35, d + 0.20), "d6c29e", 0.17)
 	if index % 3 != 1:
 		Art.cylinder(b, Vector3(0, h + 0.16, 0), w * 0.40, 0.38, "ccb38d")
@@ -476,7 +476,7 @@ func reset_route() -> void:
 	fork_root.hide()
 	target_tint = Color.WHITE
 	theme_tint = Color.WHITE
-	target_fog = Color("c6b1a0")
+	target_fog = Color("cbbca8")
 	RenderingServer.global_shader_parameter_set("oasis_tint", Color.WHITE)
 	for accent in garden_accents: accent.hide()
 	for accent in market_accents: accent.hide()

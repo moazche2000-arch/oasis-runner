@@ -1,6 +1,22 @@
 extends RefCounted
 const UNKNOWN = preload("res://assets/clothing-unknown.svg")
 
+static func _rarity_badge(ui: Control, parent: Node, id: String, rect: Rect2, font_size: int = 17) -> Label:
+	var rarity: Dictionary = ui.game.Wardrobe.rarity(id)
+	var color := Color(rarity.color)
+	var badge: Label = ui._label(parent, rarity.name, font_size, color)
+	badge.name = "RarityBadge"
+	badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	var style: StyleBoxFlat = ui._style(Color("183340").lerp(color, 0.10), 12, color.darkened(0.38))
+	style.content_margin_top = 0
+	style.content_margin_bottom = 0
+	style.content_margin_left = 6
+	style.content_margin_right = 6
+	badge.add_theme_stylebox_override("normal", style)
+	ui._place(badge, rect.position.x, rect.position.y, rect.size.x, rect.size.y)
+	return badge
+
 static func _image(ui: Control, parent: Node, id: String, rect: Rect2) -> TextureRect:
 	var image := TextureRect.new()
 	image.texture = UNKNOWN if id.is_empty() else load("res://assets/clothes/icons/" + id + ".png")
@@ -36,19 +52,20 @@ static func shop(ui: Control) -> void:
 	scroll.add_child(grid)
 	for item in game.Wardrobe.CATALOG:
 		var unlocked: bool = game.wardrobe.owned.has(item.id)
-		var card: Button = ui._button(grid, "", Rect2(0, 0, 184, 220), detail.bind(ui, item.id))
-		card.custom_minimum_size = Vector2(184, 220)
+		var card: Button = ui._button(grid, "", Rect2(0, 0, 184, 240), detail.bind(ui, item.id))
+		card.custom_minimum_size = Vector2(184, 240)
 		card.disabled = not unlocked
 		card.name = "Outfit_" + item.id
-		_image(ui, card, item.id if unlocked else "", Rect2(5, 4, 174, 147))
+		_image(ui, card, item.id if unlocked else "", Rect2(5, 0, 174, 138))
 		var title: Label = ui._label(card, item.name if unlocked else "لباس مجهول", 18, ui.CREAM if unlocked else ui.MUTED)
 		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		ui._place(title, 5, 151, 174, 39)
+		ui._place(title, 5, 138, 174, 39)
+		if unlocked: _rarity_badge(ui, card, item.id, Rect2(24, 181, 136, 27))
 		var worn: bool = unlocked and game.wardrobe.equipped == item.id
-		var state: Label = ui._label(card, "ترتديه الآن" if worn else ("عرض اللباس" if unlocked else "مقفل"), 16, ui.MINT if worn else ui.MUTED)
+		var state: Label = ui._label(card, "ترتديه الآن" if worn else ("عرض اللباس" if unlocked else "مقفل"), 14, ui.MINT if worn else ui.MUTED)
 		state.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		ui._place(state, 4, 192, 176, 25)
+		ui._place(state, 4, 216, 176, 24)
 	var hint: Label = ui._label(ui.modal, "اكتشف الملابس من باكجات الطريق وافتحها بعد الجولة", 20, ui.MUTED)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -60,6 +77,7 @@ static func detail(ui: Control, id: String) -> void:
 	ui._clear_modal("clothing", 960)
 	ui._modal_title("خزانة النعامة", ui.game.Wardrobe.info(id).name, "لباس للنعامة")
 	_image(ui, ui.modal, id, Rect2(104, 206, 382, 382))
+	_rarity_badge(ui, ui.modal, id, Rect2(164, 595, 262, 41), 22)
 	var worn: bool = ui.game.wardrobe.equipped == id
 	var equip: Button = ui._button(ui.modal, "ترتديه الآن" if worn else "ارتداء", Rect2(42, 663, 506, 80), Callable(ui.game, "equip_clothing").bind(id), true)
 	equip.disabled = worn
@@ -68,7 +86,8 @@ static func detail(ui: Control, id: String) -> void:
 static func reveal(ui: Control, result: Dictionary) -> void:
 	ui._clear_modal("pack", 960)
 	ui._modal_title("باكج الملابس", "لباس مكرر" if result["duplicate"] else "اكتشاف جديد!", result.name)
-	var image := _image(ui, ui.modal, result.id, Rect2(104, 208, 382, 382))
+	_rarity_badge(ui, ui.modal, result.id, Rect2(164, 206, 262, 38), 22)
+	var image := _image(ui, ui.modal, result.id, Rect2(122, 247, 346, 346))
 	image.pivot_offset = image.size / 2.0
 	image.scale = Vector2.ONE * 0.85
 	ui.create_tween().tween_property(image, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)

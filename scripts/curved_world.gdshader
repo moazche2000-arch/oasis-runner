@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode world_vertex_coords;
+render_mode world_vertex_coords, diffuse_lambert_wrap, specular_disabled;
 global uniform vec3 oasis_fork;
 global uniform vec4 oasis_tint;
 uniform vec4 base_color : source_color = vec4(1.0);
@@ -42,10 +42,10 @@ void vertex() {
 void fragment() {
 	bool sand = surface_role > 1.5;
 	bool road = surface_role > 0.5 && surface_role < 1.5;
-	ALBEDO = (vertex_painted ? paint : base_color.rgb) * mix(vec3(1.0), oasis_tint.rgb, sand ? 0.18 : 0.40);
-	if (!sand && !glowing) { ALBEDO *= mix(0.92, 1.0, smoothstep(0.1, 3.0, original_height)); }
+	ALBEDO = (vertex_painted ? paint : base_color.rgb) * mix(vec3(1.0), oasis_tint.rgb, sand ? 0.15 : 0.32);
+	if (!sand && !glowing) { ALBEDO *= mix(0.96, 1.0, smoothstep(0.1, 3.0, original_height)); }
 	if (road) { float lane = mod(road_x + 1.5, 3.0) - 1.5; float wear = max(0.0, 1.0 - lane * lane); ALBEDO *= 1.0 - 0.025 * wear * wear; }
-	ROUGHNESS = 0.94;
-	SPECULAR = 0.12;
-	if (glowing) { EMISSION = ALBEDO * 0.5; }
+	ROUGHNESS = 0.97;
+	SPECULAR = 0.0;
+	if (glowing) { EMISSION = ALBEDO * 0.32; }
 }

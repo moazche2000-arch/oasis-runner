@@ -160,6 +160,7 @@ func set_outfit(id: String) -> void:
 		outfit_id = ""
 		return
 	var clothing: Node3D = load(path).instantiate()
+	Art.soften_materials(clothing)
 	var anchors := {"Torso": model, "Head": neck.get_node("Head"), "Neck": neck,
 		"WingLeft": left_wing, "WingRight": right_wing,
 		"BootLeft": left_leg.get_node("Knee"), "BootRight": right_leg.get_node("Knee")}
