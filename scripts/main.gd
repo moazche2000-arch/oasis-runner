@@ -9,6 +9,7 @@ const Shop = preload("res://scripts/shop.gd")
 const Routes = preload("res://scripts/routes.gd")
 const Wardrobe = preload("res://scripts/wardrobe.gd")
 const Challenges = preload("res://scripts/challenges.gd")
+const CompanyIntro = preload("res://scripts/company_intro.gd")
 enum Mode { MENU, COUNTDOWN, RUNNING, PAUSED, CRASHED, RESULTS, FORK_CHOICE }
 const SAVE_PATH := "user://progress.json"
 var save_path := "user://smoke-progress.json" if "--smoke" in OS.get_cmdline_user_args() else ("user://preview-progress.json" if "--capture" in OS.get_cmdline_user_args() else SAVE_PATH)
@@ -80,6 +81,8 @@ var resume_mode := Mode.RUNNING
 var new_record := false
 var flash: ColorRect
 var startup_ready := false
+var intro_active := false
+var company_intro_played := false
 
 func _ready() -> void:
 	get_tree().physics_interpolation = true
@@ -118,9 +121,32 @@ func _ready() -> void:
 	_build_menu_scene()
 	ui.show_menu()
 	startup_ready = true
+	# Old Android launchers still own boot.gd; put branding in updateable content.
+	var launch_scene := get_tree().current_scene
+	if launch_scene != null and (launch_scene == self or launch_scene.has_method("_begin_launch")) and "--smoke" not in OS.get_cmdline_user_args():
+		play_company_intro()
 	if "--capture" in OS.get_cmdline_user_args(): _capture.call_deferred()
 	if "--smoke" in OS.get_cmdline_user_args():
 		_smoke_test.call_deferred()
+
+func play_company_intro() -> void:
+	if company_intro_played: return
+	company_intro_played = true
+	intro_active = true
+	set_physics_process(false)
+	world.hide()
+	runner.hide()
+	ui.hide()
+	var intro := CompanyIntro.new()
+	intro.name = "CompanyIntro"
+	intro.revealing_menu.connect(func():
+		world.show()
+		runner.show()
+		ui.show())
+	intro.completed.connect(func():
+		intro_active = false
+		set_physics_process(true))
+	add_child(intro)
 
 func _build_menu_scene() -> void:
 	_clear_entities()
@@ -176,6 +202,7 @@ func _clear_entities() -> void:
 	sparks.clear()
 
 func start_run() -> void:
+	if intro_active: return
 	_clear_entities()
 	runner.reset()
 	_apply_upgrades()
@@ -337,7 +364,7 @@ func _choose_route(side: int) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if not startup_ready: return
+	if not startup_ready or intro_active: return
 	if mode in [Mode.MENU, Mode.COUNTDOWN]: _warm_pool()
 	if mode not in [Mode.PAUSED, Mode.FORK_CHOICE]: elapsed += delta
 	flash.color.a = maxf(0, flash.color.a - delta * 1.9)
@@ -674,6 +701,7 @@ func _input(event: InputEvent) -> void:
 			touch_down = false
 
 func _unhandled_input(event: InputEvent) -> void:
+	if intro_active: return
 	if mode == Mode.FORK_CHOICE: return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var key: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
@@ -1102,6 +1130,7 @@ func _smoke_test() -> void:
 	get_tree().quit()
 
 func _capture() -> void:
+	while intro_active: await get_tree().process_frame
 	await get_tree().create_timer(2).timeout
 	get_viewport().get_texture().get_image().save_png("res://build/menu.png")
 	if "--review-portrait" in OS.get_cmdline_user_args():

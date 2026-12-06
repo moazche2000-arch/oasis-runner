@@ -22,11 +22,12 @@ func _process(_delta: float) -> bool:
 		return false
 	if is_instance_valid(loader) and frames <= 2:
 		assert(loader.game == null, "Game loading blocked the first loader frames")
-	if current_scene and current_scene.get("startup_ready") == true:
+	if current_scene and current_scene.get("startup_ready") == true and current_scene.get("intro_active") != true:
 		var game := current_scene
 		assert(game.world.segments.size() == 14)
 		assert(get_node_count() < 2000, "Runtime generated the full authoring scene")
 		assert(game.audio.get_child_count() == 8, "A background music player was created")
+		assert(game.company_intro_played and game.ui.visible, "Company opening did not hand off to the menu")
 		for effect in game.audio.effects.values(): assert(not effect.resource_path.is_empty(), "Audio was synthesized during boot")
 		assert(frames >= 4, "Loader did not yield frames before loading")
 		print("STARTUP TEST PASS: ", frames, " frames, ", Time.get_ticks_msec() - started, " ms, ", get_node_count(), " nodes")

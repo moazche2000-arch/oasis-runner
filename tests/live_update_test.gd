@@ -26,6 +26,18 @@ func _run() -> void:
 	if game.get("startup_ready") != true:
 		quit(1)
 		return
+	if game.has_method("play_company_intro"):
+		game.play_company_intro()
+		var opening: Node = game.get_node_or_null("CompanyIntro")
+		if opening == null or opening.player == null:
+			push_error("LIVE UPDATE FAILED: company video missing from downloaded content")
+			quit(1)
+			return
+		await create_timer(4.0).timeout
+		if game.intro_active or not game.ui.visible:
+			push_error("LIVE UPDATE FAILED: company opening did not reach the menu")
+			quit(1)
+			return
 	Updates.confirm_startup(entry.revision, cache)
 	game.audio.shutdown()
 	game.queue_free()
@@ -33,5 +45,5 @@ func _run() -> void:
 	for file in DirAccess.get_files_at(cache):
 		DirAccess.remove_absolute(cache.path_join(file))
 	DirAccess.remove_absolute(cache)
-	print("LIVE UPDATE PASS: downloaded GitHub revision ", entry.revision, ", verified signature/hash, mounted and opened the ostrich/shop menu")
+	print("LIVE UPDATE PASS: downloaded GitHub revision ", entry.revision, ", verified signature/hash, mounted and reached the menu including any company opening")
 	quit()
