@@ -515,16 +515,35 @@ func show_shop(return_to: String = "results", tab: String = "upgrades") -> void:
 		WardrobeUI.shop(self)
 		return
 	var items: Array = game.shop.catalog(tab)
+	var card_parent: Node = modal
+	if tab == "upgrades":
+		var scroll := ScrollContainer.new()
+		scroll.name = "PermanentUpgrades"
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.scroll_deadzone = 12
+		modal.add_child(scroll)
+		_place(scroll, 32, 287, 596, 588)
+		var list := VBoxContainer.new()
+		list.add_theme_constant_override("separation", 12)
+		list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.add_child(list)
+		card_parent = list
 	for i in items.size():
 		var item: Dictionary = items[i]
 		var card := Panel.new()
 		card.mouse_filter = MOUSE_FILTER_IGNORE
 		card.add_theme_stylebox_override("panel", _style(Color("203b47"), 13, Color("47636b")))
-		modal.add_child(card)
-		_place(card, 32, 287 + i * 149, 596, 137)
+		card.name = "Upgrade_" + item.id
+		card_parent.add_child(card)
+		if tab == "upgrades": card.custom_minimum_size = Vector2(576, 137)
+		else: _place(card, 32, 287 + i * 149, 596, 137)
 		var title := _label(card, item.name, 25, Color(item.color))
 		_place(title, 18, 5, 385, 48)
 		var description := _label(card, item.description, 18, CREAM)
+		if item.id == "start_speed":
+			var current := roundi(game.shop.start_speed() * 3.6)
+			var next := roundi(game.shop.next_start_speed() * 3.6)
+			description.text = ar("البداية %s، التالية %s كم/س" % [current, next] if current != next else "سرعة البداية %s كم/س · مكتمل" % current)
 		description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_place(description, 18, 52, 390, 41)
 		var state: String

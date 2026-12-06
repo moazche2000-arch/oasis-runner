@@ -44,6 +44,7 @@ var fork_options := {"left": "calm", "right": "rich"}
 var route_rng := RandomNumberGenerator.new()
 var coins := 0
 var speed := 17.0
+var run_start_speed := 17.0
 var stage := 1
 var avoided := 0
 var maneuver_serial := 0
@@ -179,7 +180,9 @@ func start_run() -> void:
 	runner.reset()
 	_apply_upgrades()
 	distance = 0
-	next_package_distance = float(rng.randi_range(2000, 3000))
+	run_start_speed = shop.start_speed()
+	var first_gap := package_gap_bounds(run_start_speed)
+	next_package_distance = float(rng.randi_range(first_gap.x, first_gap.y))
 	packages_spawned = 0
 	run_packages = 0
 	run_seconds = 0
@@ -201,7 +204,7 @@ func start_run() -> void:
 	credited_jump = 0
 	credited_slide = 0
 	stage = 1
-	speed = 17.0
+	speed = run_start_speed
 	powers = {"shield": 0.0, "magnet": 0.0, "boost": 0.0}
 	next_row_z = -60
 	row_index = 0
@@ -386,7 +389,7 @@ func _tick_run(delta: float) -> void:
 		stage = next_stage
 		ui.toast("المرحلة %s   /   السرعة ترتفع!" % stage, 3)
 		audio.play("power")
-	var target_speed := minf(44, 17.0 + run_seconds * 0.17)
+	var target_speed := natural_speed()
 	if powers.boost > 0: target_speed += 9.0
 	speed = move_toward(speed, target_speed, delta * 9)
 	var amount := minf(speed * delta, maxf(0, next_fork - distance))
@@ -427,6 +430,15 @@ func _tick_run(delta: float) -> void:
 		ui.toast("الأدوات المضيئة تساعدك   /   اجمعها في طريقك", 3)
 	if mode == Mode.RUNNING: _tick_fork()
 
+func natural_speed() -> float:
+	return minf(44.0, run_start_speed + run_seconds * 0.17)
+
+func package_gap_bounds(at_speed: float) -> Vector2i:
+	# About one extra kilometre per 22 km/h. Brief tool boosts do not change this.
+	var tier := clampi(int(floorf((at_speed - 17.0) / 6.0)), 0, 4)
+	var minimum := 2000 + tier * 1000
+	return Vector2i(minimum, minimum + 1000)
+
 func _tick_package_spawn() -> void:
 	if distance + 110.0 < next_package_distance: return
 	var z := Runner.Z - (next_package_distance - distance)
@@ -447,7 +459,8 @@ func _tick_package_spawn() -> void:
 	_add_entity("package", lane, z)
 	packages_spawned += 1
 	# Missing one never produces a replacement; the next interval still advances.
-	next_package_distance += float(rng.randi_range(2000, 3000))
+	var gap := package_gap_bounds(natural_speed())
+	next_package_distance += float(rng.randi_range(gap.x, gap.y))
 
 func open_clothing_pack() -> void:
 	if mode not in [Mode.MENU, Mode.RESULTS]: return

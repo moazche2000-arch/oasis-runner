@@ -6,7 +6,9 @@ const UPGRADES := [
 	{"id": "slide", "name": "صحن الزحلقة", "description": "انزلاقة أطول تحت العقبات مع كل ترقية", "prices": [12000, 32000, 80000, 200000, 500000], "color": "a6dfd0"},
 	{"id": "magnet", "name": "ريش مغناطيسي", "description": "ثلاث ثوانٍ إضافية للمغناطيس بكل مستوى", "prices": [18000, 48000, 120000, 300000, 750000], "color": "eeb6d0"},
 	{"id": "fortune", "name": "نعامة محظوظة", "description": "عملات إضافية أكثر مع كل ترقية", "prices": [24000, 64000, 160000, 400000, 1000000], "color": "e9cf84"},
+	{"id": "start_speed", "name": "انطلاقة النعامة", "description": "سرعة بداية أعلى في كل جولة", "prices": [30000, 80000, 200000, 500000, 1250000], "color": "9fc9e0"},
 ]
+const START_SPEEDS := [17.0, 85.0 / 3.6, 100.0 / 3.6, 115.0 / 3.6, 130.0 / 3.6, 145.0 / 3.6]
 const TOOLS := [
 	{"id": "shield", "name": "خوذة البيضة", "description": "اضغط أيقونتها وقت الحاجة لصدمة واحدة", "price": 250, "color": "a6dfd0"},
 	{"id": "magnet_pack", "name": "وجبة عملات", "description": "اضغط أيقونتها لجذب العملات حولك", "price": 200, "color": "eeb6d0"},
@@ -15,7 +17,7 @@ const TOOLS := [
 const BAG := {"id": "bag", "name": "حقيبة النعامة", "prices": [10000, 30000, 90000]}
 const BAG_CAPACITIES := [1, 3, 4, 5]
 const STOCK_KEYS := {"shield": "shield", "magnet_pack": "magnet", "boost": "boost"}
-var levels := {"jump": 0, "slide": 0, "magnet": 0, "fortune": 0, "bag": 0}
+var levels := {"jump": 0, "slide": 0, "magnet": 0, "fortune": 0, "start_speed": 0, "bag": 0}
 var stock := {"shield": 0, "magnet": 0, "boost": 0}
 
 func catalog(tab: String) -> Array:
@@ -67,6 +69,12 @@ func jump_impulse() -> float:
 
 func slide_duration() -> float:
 	return 0.88 + levels.slide * 0.18
+
+func start_speed() -> float:
+	return START_SPEEDS[levels.start_speed]
+
+func next_start_speed() -> float:
+	return START_SPEEDS[mini(levels.start_speed + 1, START_SPEEDS.size() - 1)]
 
 func power_duration(kind: String) -> float:
 	return {"shield": 16.0, "magnet": 11.0 + levels.magnet * 3.0, "boost": 6.0}.get(kind, 0.0)
