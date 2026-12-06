@@ -7,6 +7,7 @@ signal pause_requested
 signal audio_changed
 signal fullscreen_requested
 
+const WardrobeUI = preload("res://scripts/wardrobe_ui.gd")
 const INK := Color("142632")
 const CREAM := Color("f6e9d0")
 const MINT := Color("79dfcc")
@@ -471,7 +472,7 @@ func show_help() -> void:
 	_button(modal, "×", Rect2(488 if mobile_ui else 510, 24, 60 if mobile_ui else 42, 60 if mobile_ui else 42), func(): overlay.hide())
 
 func show_results(distance: int, coins: int, near_misses: int, new_best: bool) -> void:
-	_clear_modal("results", 860)
+	_clear_modal("results", 960 if game.wardrobe.packs > 0 else 860)
 	_modal_title("أفضل مسافة لك" if new_best else "النعامة تحتاج استراحة", "رقم مجنون!" if new_best else "النعامة طاحت!", "عملاتك وصلت. طوّر النعامة قبل الجولة الجاية.")
 	var score := _label(modal, "%s" % distance, 80, ORANGE, true)
 	_place(score, 42, 204, 360, 104)
@@ -483,11 +484,16 @@ func show_results(distance: int, coins: int, near_misses: int, new_best: bool) -
 	var best := _label(modal, "أفضل مسافة   %s م       ·       رصيد العملات   %s" % [game.best_distance, game.bank], 17, MUTED)
 	best.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_place(best, 43, 388, 506, 45)
-	_button(modal, "محاولة جديدة", Rect2(42, 470, 506, 80 if mobile_ui else 64), func(): start_requested.emit(), true)
-	_button(modal, "متجر النعامة", Rect2(42, 568, 506, 80), func(): show_shop("results"))
-	_button(modal, "القائمة الرئيسية", Rect2(42, 666, 506, 72), func(): home_requested.emit())
+	var pack_offset := 98 if game.wardrobe.packs > 0 else 0
+	if game.wardrobe.packs > 0:
+		_button(modal, ar("افتح باكجات الملابس  ·  %s" % game.wardrobe.packs), Rect2(42, 463, 506, 80), func():
+			shop_return = "results"
+			game.open_clothing_pack(), true).name = "ResultsClothingPacks"
+	_button(modal, "محاولة جديدة", Rect2(42, 470 + pack_offset, 506, 80 if mobile_ui else 64), func(): start_requested.emit(), true)
+	_button(modal, "متجر النعامة", Rect2(42, 568 + pack_offset, 506, 80), func(): show_shop("results"))
+	_button(modal, "القائمة الرئيسية", Rect2(42, 666 + pack_offset, 506, 72), func(): home_requested.emit())
 	var hint := _label(modal, "فقدت أدوات الجولة؛ تطويراتك الدائمة محفوظة", 18, ORANGE)
-	_place(hint, 43, 771, 506, 35)
+	_place(hint, 43, 771 + pack_offset, 506, 35)
 
 func show_shop(return_to: String = "results", tab: String = "upgrades") -> void:
 	shop_return = return_to
@@ -495,11 +501,19 @@ func show_shop(return_to: String = "results", tab: String = "upgrades") -> void:
 	_clear_modal("shop", 1050)
 	modal.size.x = 660
 	_layout()
-	_modal_title("مشتريات بعملات اللعب", "حظيرة النعامة", "")
-	var balance := _label(modal, ar("رصيدك  %s عملة" % game.bank), 25, ORANGE)
+	_modal_title("اكتشافات الطريق" if tab == "clothes" else "مشتريات بعملات اللعب", "حظيرة النعامة", "")
+	var balance := _label(modal, "ملابس للنعامة" if tab == "clothes" else ar("رصيدك  %s عملة" % game.bank), 25, ORANGE)
 	_place(balance, 42, 152, 576, 50)
-	_button(modal, "تطويرات دائمة", Rect2(32, 213, 290, 58), func(): show_shop(shop_return, "upgrades"), tab == "upgrades")
-	_button(modal, "أدوات الجولة", Rect2(338, 213, 290, 58), func(): show_shop(shop_return, "tools"), tab == "tools")
+	var permanent := _button(modal, "تطويرات دائمة", Rect2(32, 213, 190, 58), func(): show_shop(shop_return, "upgrades"), tab == "upgrades")
+	permanent.add_theme_font_size_override("font_size", 20)
+	var tools := _button(modal, "أدوات الجولة", Rect2(236, 213, 190, 58), func(): show_shop(shop_return, "tools"), tab == "tools")
+	tools.add_theme_font_size_override("font_size", 20)
+	var clothes := _button(modal, "الملابس", Rect2(440, 213, 188, 58), func(): show_shop(shop_return, "clothes"), tab == "clothes")
+	clothes.name = "ClothesTab"
+	clothes.add_theme_font_size_override("font_size", 20)
+	if tab == "clothes":
+		WardrobeUI.shop(self)
+		return
 	var items: Array = game.shop.catalog(tab)
 	for i in items.size():
 		var item: Dictionary = items[i]
@@ -556,6 +570,9 @@ func show_shop(return_to: String = "results", tab: String = "upgrades") -> void:
 		warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_place(warning, 34, 908, 592, 40)
 	_button(modal, "رجوع", Rect2(32, 954, 596, 72), close_shop, true)
+
+func show_pack_reveal(result: Dictionary) -> void:
+	WardrobeUI.reveal(self, result)
 
 func close_shop() -> void:
 	shop_feedback = ""

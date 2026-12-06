@@ -3,7 +3,7 @@ extends Node3D
 const TrackVisual = preload("res://scripts/track_visual.gd")
 const Art = preload("res://scripts/art.gd")
 const OBSTACLES := ["barrier", "gate", "train", "boulder", "barrels", "canopy", "cart"]
-const KINDS := ["coin", "shield", "magnet", "boost", "barrier", "gate", "train", "boulder", "barrels", "canopy", "cart"]
+const KINDS := ["package", "coin", "shield", "magnet", "boost", "barrier", "gate", "train", "boulder", "barrels", "canopy", "cart"]
 static var appearances := {}
 var bake_mode := false
 var appearance: Node3D
@@ -32,7 +32,7 @@ func setup(type: String, track: int, z: float) -> void:
 	clearance_serial = 0
 	invalid_clearance = false
 	half_length = {"barrier": 0.55, "gate": 0.7, "train": 4.0, "boulder": 0.85, "barrels": 0.6, "canopy": 1.0, "cart": 1.6}.get(kind, 0.4)
-	base_height = 1.5 if kind in ["shield", "magnet", "boost"] else 1.15
+	base_height = 1.5 if kind in ["shield", "magnet", "boost"] else (0.75 if kind == "package" else 1.15)
 	if not bake_mode:
 		if appearance == null:
 			if not appearances.has(kind): appearances[kind] = load("res://assets/baked/pickup-" + kind + ".scn")
@@ -52,6 +52,17 @@ func setup(type: String, track: int, z: float) -> void:
 		show()
 		return
 	match kind:
+		"package":
+			spin = Node3D.new()
+			add_child(spin)
+			Art.rounded_box(spin, Vector3.ZERO, Vector3(0.92, 0.82, 0.92), "897cb3", 0.17)
+			Art.rounded_box(spin, Vector3(0, 0.39, 0), Vector3(1.0, 0.16, 1.0), "b3a0cd", 0.075)
+			Art.rounded_box(spin, Vector3.ZERO, Vector3(0.16, 0.88, 0.96), "f0ce87", 0.04)
+			Art.rounded_box(spin, Vector3.ZERO, Vector3(0.96, 0.88, 0.16), "f0ce87", 0.04)
+			for side in [-1, 1]:
+				var bow := Art.ellipsoid(spin, Vector3(side * 0.18, 0.58, 0), Vector3(0.43, 0.22, 0.22), "f0ce87")
+				bow.rotation.z = side * 0.30
+			spin.position.y = base_height
 		"coin":
 			spin = Node3D.new()
 			add_child(spin)

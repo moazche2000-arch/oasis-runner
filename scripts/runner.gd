@@ -28,6 +28,8 @@ var tail: Node3D
 var saucer: Node3D
 var bubble: MeshInstance3D
 var shadow: MeshInstance3D
+var clothing_parts: Array[Node3D] = []
+var outfit_id := ""
 
 func _ready() -> void:
 	if bake_mode:
@@ -144,6 +146,31 @@ func _cache_nodes(base: Node) -> void:
 	saucer = base.get_node("Saucer")
 	bubble = base.get_node("Bubble")
 	shadow = base.get_node("Shadow")
+
+func set_outfit(id: String) -> void:
+	if outfit_id == id: return
+	for part in clothing_parts:
+		part.get_parent().remove_child(part)
+		part.queue_free()
+	clothing_parts.clear()
+	outfit_id = id
+	if id.is_empty(): return
+	var path := "res://assets/clothes/" + id + ".scn"
+	if not ResourceLoader.exists(path):
+		outfit_id = ""
+		return
+	var clothing: Node3D = load(path).instantiate()
+	var anchors := {"Torso": model, "Head": neck.get_node("Head"), "Neck": neck,
+		"WingLeft": left_wing, "WingRight": right_wing,
+		"BootLeft": left_leg.get_node("Knee"), "BootRight": right_leg.get_node("Knee")}
+	for part in clothing.get_children():
+		part.owner = null
+		for mesh in part.get_children(): mesh.owner = null
+		clothing.remove_child(part)
+		anchors[String(part.name)].add_child(part)
+		clothing_parts.append(part)
+		part.reset_physics_interpolation()
+	clothing.free()
 
 func reset() -> void:
 	lane = 1

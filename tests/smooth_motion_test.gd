@@ -18,7 +18,7 @@ func _run() -> void:
 	for i in 140: game._warm_pool()
 	assert(game.warm_index == game.Pickup.KINDS.size())
 	for kind in game.Pickup.KINDS:
-		assert(game.allocated_by_kind[kind] >= (56 if kind == "coin" else 2))
+		assert(game.allocated_by_kind[kind] >= (56 if kind == "coin" else (1 if kind == "package" else 2)))
 	game._clear_entities()
 	var item: Node3D = game._add_entity("coin", 1, -20)
 	item.get_global_transform_interpolated()

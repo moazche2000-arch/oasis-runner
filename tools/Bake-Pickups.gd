@@ -18,7 +18,7 @@ func _bake() -> void:
 		assert(ResourceSaver.save(packed, "res://assets/baked/pickup-" + kind + ".scn", ResourceSaver.FLAG_COMPRESS) == OK)
 		item.queue_free()
 	await process_frame
-	print("PICKUPS BAKED: 11 reusable appearances, no runtime geometry generation")
+	print("PICKUPS BAKED: 12 reusable appearances, no runtime geometry generation")
 	quit()
 
 func _own(node: Node, owner_root: Node) -> void:

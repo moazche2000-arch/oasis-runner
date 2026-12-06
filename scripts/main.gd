@@ -7,6 +7,7 @@ const Interface = preload("res://scripts/interface.gd")
 const Sound = preload("res://scripts/audio.gd")
 const Shop = preload("res://scripts/shop.gd")
 const Routes = preload("res://scripts/routes.gd")
+const Wardrobe = preload("res://scripts/wardrobe.gd")
 const Challenges = preload("res://scripts/challenges.gd")
 enum Mode { MENU, COUNTDOWN, RUNNING, PAUSED, CRASHED, RESULTS, FORK_CHOICE }
 const SAVE_PATH := "user://progress.json"
@@ -56,6 +57,11 @@ var shop := Shop.new()
 var collected_tokens := 0
 var run_banked := true
 var challenges := Challenges.new()
+var wardrobe := Wardrobe.new()
+var next_package_distance := 2500.0
+var packages_spawned := 0
+var run_packages := 0
+var outfit_rng := RandomNumberGenerator.new()
 var powers := {"shield": 0.0, "magnet": 0.0, "boost": 0.0}
 var next_row_z := -60.0
 var row_index := 0
@@ -78,6 +84,7 @@ func _ready() -> void:
 	get_tree().physics_interpolation = true
 	rng.randomize()
 	route_rng.randomize()
+	outfit_rng.randomize()
 	world = World.new()
 	add_child(world)
 	runner = Runner.new()
@@ -145,7 +152,7 @@ func _warm_pool() -> void:
 	# One small allocation per idle/countdown frame, never a large burst in play.
 	if warm_index >= Pickup.KINDS.size(): return
 	var kind: String = Pickup.KINDS[warm_index]
-	var target := 56 if kind == "coin" else (3 if kind in Pickup.OBSTACLES else 2)
+	var target := 56 if kind == "coin" else (3 if kind in Pickup.OBSTACLES else (1 if kind == "package" else 2))
 	if int(allocated_by_kind.get(kind, 0)) >= target:
 		warm_index += 1
 		return
@@ -172,6 +179,9 @@ func start_run() -> void:
 	runner.reset()
 	_apply_upgrades()
 	distance = 0
+	next_package_distance = float(rng.randi_range(2000, 3000))
+	packages_spawned = 0
+	run_packages = 0
 	run_seconds = 0
 	next_fork = FIRST_FORK
 	fork_active = false
@@ -389,6 +399,7 @@ func _tick_run(delta: float) -> void:
 	world.set_camera(delta, speed, runner.position.x)
 	next_row_z += amount
 	_spawn_ahead()
+	_tick_package_spawn()
 	for e in entities:
 		if e.used: continue
 		e.position.z += amount
@@ -416,7 +427,45 @@ func _tick_run(delta: float) -> void:
 		ui.toast("الأدوات المضيئة تساعدك   /   اجمعها في طريقك", 3)
 	if mode == Mode.RUNNING: _tick_fork()
 
+func _tick_package_spawn() -> void:
+	if distance + 110.0 < next_package_distance: return
+	var z := Runner.Z - (next_package_distance - distance)
+	var first_lane := rng.randi_range(0, 2)
+	var lane := first_lane
+	var best_score := 100000
+	for step in 3:
+		var candidate := (first_lane + step) % 3
+		var score := 0
+		for e in entities:
+			if not e.used and e.lane == candidate and e.is_obstacle() and absf(e.position.z - z) < e.half_length + 8.0: score += 1
+		if score < best_score:
+			best_score = score
+			lane = candidate
+	# Keep the rare gift accessible even when its distance matches a full wall.
+	for e in entities:
+		if e.lane == lane and absf(e.position.z - z) < e.half_length + 8.0: e.used = true
+	_add_entity("package", lane, z)
+	packages_spawned += 1
+	# Missing one never produces a replacement; the next interval still advances.
+	next_package_distance += float(rng.randi_range(2000, 3000))
+
+func open_clothing_pack() -> void:
+	if mode not in [Mode.MENU, Mode.RESULTS]: return
+	var result := wardrobe.open_pack(outfit_rng)
+	if result.is_empty(): return
+	save_data()
+	audio.play("power")
+	ui.show_pack_reveal(result)
+
+func equip_clothing(id: String) -> void:
+	if mode not in [Mode.MENU, Mode.RESULTS] or not wardrobe.equip(id): return
+	runner.set_outfit(id)
+	save_data()
+	audio.play("click")
+	ui.show_shop(ui.shop_return, "clothes")
+
 func _tick_pickup(e: Node3D, delta: float) -> void:
+	if e.used: return
 	var dx: float = absf(e.position.x - runner.position.x)
 	var dz: float = e.position.z - Runner.Z
 	var magnetic: bool = e.kind == "coin" and (powers.magnet > 0 or route == "magnetic") and dz > -15 and dz < 3
@@ -427,8 +476,15 @@ func _tick_pickup(e: Node3D, delta: float) -> void:
 	if absf(dz) < 1.05 and dx < 0.95:
 		if e.kind == "coin" and absf(e.base_height - (1.15 + runner.height)) > 1.10 and not magnetic:
 			return
+		if e.kind == "package" and runner.height > 1.15: return
 		e.used = true
-		if e.kind == "coin":
+		if e.kind == "package":
+			wardrobe.collect_pack()
+			run_packages += 1
+			save_data()
+			audio.play("power")
+			ui.toast("باكج ملابس! افتحه بعد الجولة", 3)
+		elif e.kind == "coin":
 			collected_tokens += 1
 			coins += shop.coin_value(collected_tokens) * (2 if route == "rich" else 1)
 			_challenge_event("coins")
@@ -612,14 +668,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F11: toggle_fullscreen()
 			KEY_M: toggle_sound()
 			KEY_ESCAPE, KEY_P:
-				if ui.overlay.visible and ui.last_overlay == "shop":
+				if ui.overlay.visible and ui.last_overlay in ["shop", "pack", "clothing"]:
 					ui.close_shop()
 				elif ui.overlay.visible and mode == Mode.MENU:
 					ui.overlay.hide()
 				elif mode == Mode.PAUSED: resume_run()
 				else: pause_run()
 			KEY_ENTER, KEY_KP_ENTER:
-				if mode in [Mode.MENU, Mode.RESULTS] and ui.last_overlay != "shop": start_run()
+				if mode in [Mode.MENU, Mode.RESULTS] and ui.last_overlay not in ["shop", "pack", "clothing"]: start_run()
 			KEY_LEFT, KEY_A: action("left")
 			KEY_RIGHT, KEY_D: action("right")
 			KEY_UP, KEY_W, KEY_SPACE: action("jump")
@@ -706,6 +762,8 @@ func _load_data() -> void:
 	bank = maxi(0, int(raw.get("bank", 0)))
 	shop.load_data(raw.get("shop", {}))
 	challenges.load_data(raw.get("challenges", {}))
+	wardrobe.load_data(raw.get("wardrobe", {}))
+	runner.set_outfit(wardrobe.equipped)
 	_apply_upgrades()
 	audio.muted = bool(raw.get("muted", false))
 	audio.effects_enabled = bool(raw.get("effects", true))
@@ -715,7 +773,7 @@ func save_data() -> void:
 	var temporary := save_path + ".tmp"
 	var f := FileAccess.open(temporary, FileAccess.WRITE)
 	if f == null: return
-	f.store_string(JSON.stringify({"version": 5, "best": best_distance, "bank": bank, "shop": shop.data(), "challenges": challenges.data(),
+	f.store_string(JSON.stringify({"version": 6, "best": best_distance, "bank": bank, "shop": shop.data(), "challenges": challenges.data(), "wardrobe": wardrobe.data(),
 		"muted": audio.muted, "effects": audio.effects_enabled}))
 	f.flush()
 	var valid := f.get_error() == OK
