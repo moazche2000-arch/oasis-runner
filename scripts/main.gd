@@ -10,7 +10,7 @@ const Routes = preload("res://scripts/routes.gd")
 const Wardrobe = preload("res://scripts/wardrobe.gd")
 const Challenges = preload("res://scripts/challenges.gd")
 const CompanyIntro = preload("res://scripts/company_intro.gd")
-enum Mode { MENU, COUNTDOWN, RUNNING, PAUSED, CRASHED, RESULTS, FORK_CHOICE }
+enum Mode { MENU, COUNTDOWN, RUNNING, PAUSED, CRASHED, RESULTS, FORK_CHOICE, RESUMING }
 const SAVE_PATH := "user://progress.json"
 var save_path := "user://smoke-progress.json" if "--smoke" in OS.get_cmdline_user_args() else ("user://preview-progress.json" if "--capture" in OS.get_cmdline_user_args() else SAVE_PATH)
 const POWER_LENGTHS := {"shield": 16.0, "magnet": 11.0, "boost": 6.0}
@@ -77,7 +77,6 @@ var touch_origin := Vector2.ZERO
 var touch_down := false
 var active_touch := -1
 var mouse_down := false
-var resume_mode := Mode.RUNNING
 var new_record := false
 var flash: ColorRect
 var startup_ready := false
@@ -365,8 +364,9 @@ func _choose_route(side: int) -> void:
 
 func _physics_process(delta: float) -> void:
 	if not startup_ready or intro_active: return
+	var freeze_scene := mode in [Mode.PAUSED, Mode.FORK_CHOICE, Mode.RESUMING]
 	if mode in [Mode.MENU, Mode.COUNTDOWN]: _warm_pool()
-	if mode not in [Mode.PAUSED, Mode.FORK_CHOICE]: elapsed += delta
+	if not freeze_scene: elapsed += delta
 	flash.color.a = maxf(0, flash.color.a - delta * 1.9)
 	match mode:
 		Mode.MENU:
@@ -395,13 +395,25 @@ func _physics_process(delta: float) -> void:
 				ui.toast("المس الشاشة واسحب إصبعك لتغيير المسار", 4.0)
 		Mode.RUNNING:
 			_tick_run(delta)
+		Mode.RESUMING:
+			countdown = maxf(0.0, countdown - delta)
+			var digit := maxi(1, ceili(countdown - 0.00001))
+			if digit != last_count:
+				last_count = digit
+				ui.countdown_label.text = ui.ar(digit)
+				audio.play("count")
+			if countdown <= 0.00001:
+				countdown = 0.0
+				mode = Mode.RUNNING
+				ui.clear_countdown()
+				_update_hud()
 		Mode.CRASHED:
 			crash_time += delta
 			world.set_camera(delta, 0, runner.position.x)
 			if crash_time > 0.8:
 				mode = Mode.RESULTS
 				ui.show_results(int(distance), coins, avoided, new_record)
-	_tick_sparks(0 if mode in [Mode.PAUSED, Mode.FORK_CHOICE] else delta)
+	_tick_sparks(0 if freeze_scene else delta)
 
 func _tick_run(delta: float) -> void:
 	if mode != Mode.RUNNING: return
@@ -645,8 +657,7 @@ func buy_shop_item(id: String) -> void:
 	ui.show_shop(ui.shop_return, ui.shop_tab)
 
 func pause_run() -> void:
-	if mode != Mode.RUNNING and mode != Mode.COUNTDOWN: return
-	resume_mode = mode
+	if mode not in [Mode.RUNNING, Mode.COUNTDOWN, Mode.RESUMING]: return
 	mode = Mode.PAUSED
 	touch_down = false
 	active_touch = -1
@@ -655,12 +666,20 @@ func pause_run() -> void:
 
 func resume_run() -> void:
 	if mode != Mode.PAUSED: return
-	mode = resume_mode
-	ui.overlay.hide()
+	mode = Mode.RESUMING
+	countdown = 3.0
+	last_count = 3
+	touch_down = false
+	active_touch = -1
+	mouse_down = false
+	flash.color.a = 0
+	_update_hud()
+	ui.show_resume_countdown()
+	audio.play("count")
 
 func go_home() -> void:
 	if mode == Mode.FORK_CHOICE: return
-	if mode in [Mode.RUNNING, Mode.PAUSED, Mode.COUNTDOWN]: _bank_run()
+	if mode in [Mode.RUNNING, Mode.PAUSED, Mode.COUNTDOWN, Mode.RESUMING]: _bank_run()
 	mode = Mode.MENU
 	runner.reset()
 	_build_menu_scene()
@@ -721,6 +740,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_RIGHT, KEY_D: action("right")
 			KEY_UP, KEY_W, KEY_SPACE: action("jump")
 			KEY_DOWN, KEY_S: action("slide")
+	if mode == Mode.RESUMING: return
 	if event is InputEventMouseButton and not OS.has_feature("mobile") and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			touch_origin = event.position
@@ -757,13 +777,13 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST and is_instance_valid(ui):
 		if mode == Mode.FORK_CHOICE: return
 		if ui.overlay.visible and ui.last_overlay == "shop": ui.close_shop()
-		elif mode in [Mode.RUNNING, Mode.COUNTDOWN]: pause_run()
+		elif mode in [Mode.RUNNING, Mode.COUNTDOWN, Mode.RESUMING]: pause_run()
 		elif mode == Mode.PAUSED: resume_run()
 		elif mode == Mode.RESULTS: go_home()
 		elif ui.overlay.visible: ui.overlay.hide()
 		else: get_tree().quit()
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
-		if mode in [Mode.RUNNING, Mode.PAUSED, Mode.COUNTDOWN, Mode.FORK_CHOICE]: _bank_run()
+		if mode in [Mode.RUNNING, Mode.PAUSED, Mode.COUNTDOWN, Mode.FORK_CHOICE, Mode.RESUMING]: _bank_run()
 		get_tree().quit()
 
 func _burst(pos: Vector3, color: String, count: int) -> void:
@@ -930,7 +950,9 @@ func _smoke_test() -> void:
 	for i in 10: _physics_process(1.0 / 60)
 	assert(distance == paused_distance and powers.magnet == paused_power, "Pause advanced the run")
 	resume_run()
-	assert(mode == Mode.RUNNING)
+	assert(mode == Mode.RESUMING and not ui.overlay.visible)
+	for i in 180: _physics_process(1.0 / 60)
+	assert(mode == Mode.RUNNING and distance == paused_distance and powers.magnet == paused_power)
 	# Touch gestures must trigger once per finger movement, with a fresh gesture
 	# required for another lane change. Android Back pauses and resumes the run.
 	runner.reset()
@@ -975,7 +997,7 @@ func _smoke_test() -> void:
 	_notification(NOTIFICATION_WM_GO_BACK_REQUEST)
 	assert(mode == Mode.PAUSED, "Android Back did not pause")
 	_notification(NOTIFICATION_WM_GO_BACK_REQUEST)
-	assert(mode == Mode.RUNNING, "Android Back did not resume")
+	assert(mode == Mode.RESUMING and countdown == 3.0, "Android Back bypassed the resume countdown")
 	start_run()
 	mode = Mode.RUNNING
 	audio.muted = true
@@ -1077,6 +1099,7 @@ func _smoke_test() -> void:
 	use_inventory_tool("shield")
 	assert(shop.stock.shield == 1, "Paused game consumed a tool")
 	resume_run()
+	for i in 180: _physics_process(1.0 / 60)
 	var touch := InputEventScreenTouch.new()
 	touch.pressed = true
 	touch.position = ui.tool_buttons.shield.get_global_rect().get_center()

@@ -45,6 +45,7 @@ static func shop(ui: Control) -> void:
 	ui.modal.add_child(scroll)
 	ui._place(scroll, 32, 414, 596, 467)
 	var grid := GridContainer.new()
+	grid.mouse_filter = Control.MOUSE_FILTER_PASS
 	grid.columns = 3
 	grid.add_theme_constant_override("h_separation", 10)
 	grid.add_theme_constant_override("v_separation", 12)
@@ -54,6 +55,8 @@ static func shop(ui: Control) -> void:
 		var unlocked: bool = game.wardrobe.owned.has(item.id)
 		var card: Button = ui._button(grid, "", Rect2(0, 0, 184, 240), detail.bind(ui, item.id))
 		card.custom_minimum_size = Vector2(184, 240)
+		# Let the native ScrollContainer own swipes and cancel taps on drag.
+		card.mouse_filter = Control.MOUSE_FILTER_PASS
 		card.disabled = not unlocked
 		card.name = "Outfit_" + item.id
 		_image(ui, card, item.id if unlocked else "", Rect2(5, 0, 174, 138))
@@ -66,7 +69,7 @@ static func shop(ui: Control) -> void:
 		var state: Label = ui._label(card, "ترتديه الآن" if worn else ("عرض اللباس" if unlocked else "مقفل"), 14, ui.MINT if worn else ui.MUTED)
 		state.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		ui._place(state, 4, 216, 176, 24)
-	var hint: Label = ui._label(ui.modal, "اكتشف الملابس من باكجات الطريق وافتحها بعد الجولة", 20, ui.MUTED)
+	var hint: Label = ui._label(ui.modal, "اسحب لأعلى أو لأسفل لتصفّح الملابس", 20, ui.MUTED)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	ui._place(hint, 34, 891, 592, 53)

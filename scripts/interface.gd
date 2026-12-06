@@ -49,6 +49,7 @@ var shop_return := "results"
 var shop_tab := "upgrades"
 var shop_feedback := ""
 var mobile_ui := OS.has_feature("mobile") or "--mobile-preview" in OS.get_cmdline_user_args()
+var resume_countdown_visible := false
 
 func _ready() -> void:
 	layout_direction = Control.LAYOUT_DIRECTION_LTR
@@ -361,6 +362,7 @@ func _modal_title(eyebrow: String, title: String, arabic: String) -> void:
 	_place(a, 42, 141, 505, 63)
 
 func show_menu() -> void:
+	clear_countdown()
 	last_overlay = ""
 	menu.show()
 	hud.hide()
@@ -374,12 +376,14 @@ func show_menu() -> void:
 		refresh_audio()
 
 func show_game() -> void:
+	clear_countdown()
 	last_overlay = ""
 	menu.hide()
 	hud.show()
 	overlay.hide()
 
 func show_pause() -> void:
+	clear_countdown()
 	_clear_modal("pause", 620 if mobile_ui else 545)
 	_modal_title("خذ نفسًا", "استراحة", "الواحة تنتظرك.")
 	_button(modal, "كمّل الركض", Rect2(42, 218, 506, 80 if mobile_ui else 63), func(): resume_requested.emit(), true)
@@ -388,6 +392,27 @@ func show_pause() -> void:
 	var hint := _label(modal, "اضغط متابعة وقت ما تكون جاهز", 15, MUTED)
 	if mobile_ui: hint.text = "خذ وقتك، واضغط متابعة وقت ما تكون جاهز"
 	_place(hint, 42, 533 if mobile_ui else 460, 510, 42)
+
+func clear_countdown() -> void:
+	resume_countdown_visible = false
+	countdown_label.text = ""
+	countdown_label.add_theme_font_size_override("font_size", 100)
+	countdown_label.add_theme_color_override("font_color", CREAM)
+	countdown_label.remove_theme_color_override("font_outline_color")
+	countdown_label.remove_theme_constant_override("outline_size")
+	_layout()
+
+func show_resume_countdown() -> void:
+	show_game()
+	resume_countdown_visible = true
+	countdown_label.text = ar(3)
+	countdown_label.add_theme_font_size_override("font_size", 72)
+	countdown_label.add_theme_color_override("font_color", ORANGE)
+	countdown_label.add_theme_color_override("font_outline_color", INK)
+	countdown_label.add_theme_constant_override("outline_size", 7)
+	toast_label.hide()
+	fork_label.hide()
+	_layout()
 
 func show_fork_choice() -> void:
 	_clear_modal("fork", 850)
@@ -682,6 +707,7 @@ func _layout() -> void:
 	var portrait := size.x < size.y
 	menu_shader.material.set_shader_parameter("vertical", portrait)
 	if portrait: _layout_portrait()
+	if resume_countdown_visible: _place(countdown_label, size.x / 2 - 90, 202, 180, 116)
 	if fork_label: _place(fork_label, 28 if portrait else size.x / 2 - 320, 215 if portrait else 180, size.x - 56 if portrait else 640, 142)
 
 func _layout_portrait() -> void:
